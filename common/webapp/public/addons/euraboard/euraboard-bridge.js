@@ -1,0 +1,358 @@
+(function () {
+    const READY_EVENT = "euraboard:bluemap.ready";
+    const MAP_EVENT = "euraboard:bluemap.map.changed";
+    const VIEW_EVENT = "euraboard:bluemap.view.changed";
+    const INTERACTION_EVENT = "euraboard:map-interaction";
+    const DEFAULT_CONFIG_URL = "addons/euraboard/euraboard.config.json";
+    const HOST_COMMAND_EVENT = "euraboard:bluemap.command";
+
+    let entityResolver = null;
+    let loadedConfig = null;
+    let propertiesByMap = new Map();
+    let propertyIndex = new Map();
+    let bluemapApp = null;
+    let propertyLayer = null;
+    let labelLayer = null;
+
+    function emit(name, detail) {
+        window.dispatchEvent(new CustomEvent(name, { detail }));
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({
+                type: name,
+                detail,
+            }, "*");
+        }
+    }
+
+    async function loadJson(url) {
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) throw new Error("Failed to load " + url);
+        return await response.json();
+    }
+
+    async function ensureConfig() {
+        if (loadedConfig) return loadedConfig;
+        loadedConfig = await loadJson(DEFAULT_CONFIG_URL);
+        await loadProperties(loadedConfig.propertiesUrl || "addons/euraboard/properties.json");
+        return loadedConfig;
+    }
+
+    async function loadProperties(url) {
+        const data = await loadJson(url);
+        const properties = Array.isArray(data) ? data : (Array.isArray(data.properties) ? data.properties : []);
+        propertiesByMap = new Map();
+        propertyIndex = new Map();
+
+        for (const property of properties) {
+            const mapId = property.mapId || "world";
+            if (!propertiesByMap.has(mapId)) propertiesByMap.set(mapId, []);
+            propertiesByMap.get(mapId).push(property);
+
+            const ids = [property.id, property.markerId, property.labelMarkerId];
+            for (const id of ids) {
+                if (id) propertyIndex.set(id, property);
+            }
+        }
+    }
+
+    function markerFromInteraction(detail) {
+        const intersections = detail?.intersections || [];
+        for (const entry of intersections) {
+            const found = markerFromObject(entry.object);
+            if (found.markerId) return found;
+        }
+
+        if (detail?.object) {
+            return markerFromObject(detail.object);
+        }
+
+        return {
+            markerId: null,
+            markerType: null,
+            markerLabel: null,
+        };
+    }
+
+    function markerFromObject(object) {
+        while (object) {
+            if (object.data?.id) {
+                return {
+                    markerId: object.data.id,
+                    markerType: object.data.type || null,
+                    markerLabel: object.data.label || null,
+                };
+            }
+            object = object.parent;
+        }
+        return {
+            markerId: null,
+            markerType: null,
+            markerLabel: null,
+        };
+    }
+
+    function mapPosition(detail) {
+        const hit = detail?.hit;
+        const point = hit?.pointOnLine || hit?.point || null;
+        if (!point && detail?.object?.position) {
+            return {
+                x: detail.object.position.x,
+                y: detail.object.position.y,
+                z: detail.object.position.z,
+            };
+        }
+        if (!point) return null;
+        return {
+            x: point.x,
+            y: point.y,
+            z: point.z,
+        };
+    }
+
+    function getPropertyForMarker(markerId) {
+        return propertyIndex.get(markerId) || null;
+    }
+
+    function ensureLayers() {
+        const BlueMap = window.BlueMap;
+        if (!propertyLayer) {
+            propertyLayer = new BlueMap.MarkerSet("euraboard-properties", {
+                label: "Properties",
+                toggleable: true,
+                defaultHidden: false,
+            });
+            bluemapApp.mapViewer.markers.add(propertyLayer);
+        }
+        if (!labelLayer) {
+            labelLayer = new BlueMap.MarkerSet("euraboard-property-labels", {
+                label: "Property Labels",
+                toggleable: true,
+                defaultHidden: false,
+            });
+            bluemapApp.mapViewer.markers.add(labelLayer);
+        }
+    }
+
+    function createMarkerHtml(property) {
+        const price = property.price ? `<span class="euraboard-property-price">${property.price}</span>` : "";
+        return `
+            <div class="euraboard-property-chip">
+                <span class="euraboard-property-label">${property.label || property.id}</span>
+                ${price}
+            </div>
+        `;
+    }
+
+    function propertyColor(property, alpha) {
+        const hex = property.color || "#246fff";
+        const bigint = parseInt(hex.replace("#", ""), 16);
+        return {
+            r: (bigint >> 16) & 255,
+            g: (bigint >> 8) & 255,
+            b: bigint & 255,
+            a: alpha,
+        };
+    }
+
+    function buildGeometryMarker(property) {
+        const BlueMap = window.BlueMap;
+        const geometry = property.geometry || {};
+        const markerId = property.markerId || property.id;
+        const kind = geometry.kind || "html";
+
+        if (kind === "shape") {
+            const marker = new BlueMap.ShapeMarker(markerId);
+            marker.onClick = () => false;
+            marker.updateFromData({
+                position: geometry.position || property.position || { x: 0, y: 0, z: 0 },
+                label: property.label || property.id,
+                listed: true,
+                shape: geometry.shape || [],
+                shapeY: geometry.shapeY ?? geometry.height ?? property.position?.y ?? 0,
+                holes: geometry.holes || [],
+                fillColor: propertyColor(property, 0.18),
+                lineColor: propertyColor(property, 1),
+                lineWidth: geometry.lineWidth ?? 3,
+                depthTest: false,
+                minDistance: geometry.minDistance ?? 0,
+                maxDistance: geometry.maxDistance,
+            });
+            return marker;
+        }
+
+        if (kind === "extrude") {
+            const marker = new BlueMap.ExtrudeMarker(markerId);
+            marker.onClick = () => false;
+            marker.updateFromData({
+                position: geometry.position || property.position || { x: 0, y: 0, z: 0 },
+                label: property.label || property.id,
+                listed: true,
+                shape: geometry.shape || [],
+                holes: geometry.holes || [],
+                shapeMinY: geometry.shapeMinY ?? 0,
+                shapeMaxY: geometry.shapeMaxY ?? 1,
+                fillColor: propertyColor(property, 0.14),
+                lineColor: propertyColor(property, 1),
+                lineWidth: geometry.lineWidth ?? 2,
+                depthTest: false,
+                minDistance: geometry.minDistance ?? 0,
+                maxDistance: geometry.maxDistance,
+            });
+            return marker;
+        }
+
+        const marker = new BlueMap.HtmlMarker(markerId);
+        marker.updateFromData({
+            position: property.position || { x: 0, y: 64, z: 0 },
+            label: property.label || property.id,
+            listed: true,
+            sorting: property.sorting || 0,
+            html: createMarkerHtml(property),
+            classes: ["euraboard-property"],
+            minDistance: property.minDistance || 0,
+            maxDistance: property.maxDistance,
+        });
+        return marker;
+    }
+
+    function buildLabelMarker(property) {
+        const BlueMap = window.BlueMap;
+        const labelAnchor = property.labelAnchor || property.position;
+        if (!labelAnchor) return null;
+
+        const marker = new BlueMap.HtmlMarker(property.labelMarkerId || `${property.id}__label`);
+        marker.updateFromData({
+            position: labelAnchor,
+            label: property.label || property.id,
+            listed: false,
+            sorting: (property.sorting || 0) + 1,
+            html: createMarkerHtml(property),
+            classes: ["euraboard-property", "euraboard-property-label-only"],
+            minDistance: property.labelMinDistance || 0,
+            maxDistance: property.labelMaxDistance,
+        });
+        return marker;
+    }
+
+    function renderPropertiesForCurrentMap() {
+        if (!bluemapApp) return;
+
+        const mapId = window.BlueMapEmbed?.getState?.().mapId || bluemapApp.mapViewer.map?.data?.id;
+        const properties = propertiesByMap.get(mapId) || [];
+        ensureLayers();
+        propertyLayer.clear();
+        labelLayer.clear();
+
+        for (const property of properties) {
+            const geometryMarker = buildGeometryMarker(property);
+            propertyLayer.add(geometryMarker);
+
+            if (property.geometry && property.position) {
+                const labelMarker = buildLabelMarker(property);
+                if (labelMarker) labelLayer.add(labelMarker);
+            }
+        }
+    }
+
+    function onReady(event) {
+        bluemapApp = event.detail.app;
+        ensureConfig()
+            .then(() => {
+                renderPropertiesForCurrentMap();
+                emit(READY_EVENT, {
+                    source: "bluemap",
+                    mapId: event.detail.map?.id || null,
+                    apiVersion: event.detail.api?.version || null,
+                });
+            })
+            .catch(error => console.error("[EuraBoardBlueMapBridge]", error));
+    }
+
+    function onMapChanged(event) {
+        renderPropertiesForCurrentMap();
+        emit(MAP_EVENT, {
+            source: "bluemap",
+            mapId: event.detail.map?.id || null,
+        });
+    }
+
+    function onViewChanged(event) {
+        emit(VIEW_EVENT, {
+            source: "bluemap",
+            mapId: event.detail.map?.id || null,
+            view: event.detail.view || null,
+        });
+    }
+
+    function onMapInteraction(event) {
+        const marker = markerFromInteraction(event.detail);
+        const position = mapPosition(event.detail);
+        const property = marker.markerId ? getPropertyForMarker(marker.markerId) : null;
+        const resolved = typeof entityResolver === "function"
+            ? entityResolver({ marker, position, property, raw: event.detail }) || {}
+            : {};
+
+        emit(INTERACTION_EVENT, {
+            source: "bluemap",
+            action: "click",
+            mapId: window.BlueMapEmbed?.getState?.().mapId || null,
+            markerId: marker.markerId,
+            markerType: marker.markerType,
+            markerLabel: marker.markerLabel,
+            position,
+            entityType: resolved.entityType || property?.entityType || "property",
+            entityId: resolved.entityId || property?.entityId || property?.id || null,
+            payload: resolved.payload || property || null,
+        });
+    }
+
+    function onHostCommand(event) {
+        const command = event.data && typeof event.data === "object" ? event.data : event.detail;
+        if (!command || command.type !== HOST_COMMAND_EVENT) return;
+
+        switch (command.command) {
+            case "setView":
+                window.BlueMapEmbed?.setView?.(command.view);
+                break;
+            case "focusMarker":
+                window.BlueMapEmbed?.focusMarker?.(command.markerId);
+                break;
+            case "setLayerVisibility":
+                window.BlueMapEmbed?.setLayerVisibility?.(command.layerId, command.visible);
+                break;
+            case "flyTo":
+                window.BlueMapEmbed?.flyTo?.(command.position, command.options || {});
+                break;
+        }
+    }
+
+    window.addEventListener("bluemapAppReady", onReady);
+    window.addEventListener("bluemapMapChanged", onMapChanged);
+    window.addEventListener("bluemapViewChanged", onViewChanged);
+    window.addEventListener("bluemapMapInteraction", onMapInteraction);
+    window.addEventListener("message", onHostCommand);
+    window.addEventListener(HOST_COMMAND_EVENT, onHostCommand);
+
+    window.EuraBoardBlueMapBridge = {
+        version: 2,
+        setEntityResolver(resolver) {
+            entityResolver = resolver;
+        },
+        reload() {
+            loadedConfig = null;
+            return ensureConfig().then(() => renderPropertiesForCurrentMap());
+        },
+        setView(view) {
+            window.BlueMapEmbed?.setView?.(view);
+        },
+        focusMarker(markerId) {
+            return window.BlueMapEmbed?.focusMarker?.(markerId) || false;
+        },
+        setLayerVisibility(layerId, visible) {
+            return window.BlueMapEmbed?.setLayerVisibility?.(layerId, visible) || false;
+        },
+        flyTo(position, options) {
+            window.BlueMapEmbed?.flyTo?.(position, options);
+        },
+    };
+})();

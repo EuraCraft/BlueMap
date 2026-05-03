@@ -1,0 +1,26 @@
+.embedded-mode .bm-marker-html.euraboard-property {
+    pointer-events: auto;
+}
+
+.embedded-mode .bm-marker-html.euraboard-property .euraboard-property-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 6px;
+    background: rgba(20, 26, 36, 0.78);
+    color: #fff;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    line-height: 1;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+
+.embedded-mode .bm-marker-html.euraboard-property .euraboard-property-price {
+    color: #8fd3ff;
+}
+
+.embedded-mode .bm-marker-html.euraboard-property-label-only .euraboard-property-chip {
+    background: rgba(12, 16, 24, 0.92);
+}

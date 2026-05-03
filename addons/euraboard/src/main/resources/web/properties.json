@@ -1,0 +1,51 @@
+{
+  "properties": [
+    {
+      "id": "property-city-hall",
+      "entityId": "property-city-hall",
+      "entityType": "property",
+      "mapId": "world",
+      "label": "City Hall",
+      "description": "Civic property with a central district footprint.",
+      "price": "$12,500,000",
+      "color": "#246fff",
+      "position": { "x": 0, "y": 74, "z": 0 },
+      "labelAnchor": { "x": 0, "y": 78, "z": 0 },
+      "geometry": {
+        "kind": "extrude",
+        "position": { "x": 0, "y": 0, "z": 0 },
+        "shapeMinY": 66,
+        "shapeMaxY": 74,
+        "shape": [
+          { "x": -8, "z": -6 },
+          { "x": 8, "z": -6 },
+          { "x": 8, "z": 6 },
+          { "x": -8, "z": 6 }
+        ]
+      }
+    },
+    {
+      "id": "property-harbor-tower",
+      "entityId": "property-harbor-tower",
+      "entityType": "property",
+      "mapId": "world",
+      "label": "Harbor Tower",
+      "description": "Mixed-use tower parcel overlooking the harbor district.",
+      "price": "$8,750,000",
+      "color": "#00b478",
+      "position": { "x": 32, "y": 77, "z": -24 },
+      "labelAnchor": { "x": 32, "y": 81, "z": -24 },
+      "geometry": {
+        "kind": "shape",
+        "position": { "x": 32, "y": 0, "z": -24 },
+        "shapeY": 76,
+        "shape": [
+          { "x": 24, "z": -30 },
+          { "x": 40, "z": -30 },
+          { "x": 42, "z": -20 },
+          { "x": 28, "z": -18 }
+        ]
+      }
+    }
+  ]
+}

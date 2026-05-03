@@ -28,7 +28,7 @@ import {MapControls} from "./controls/map/MapControls";
 import {FreeFlightControls} from "./controls/freeflight/FreeFlightControls";
 import {MathUtils, Vector3} from "three";
 import {Map as BlueMapMap} from "./map/Map";
-import {alert, animate, EasingFunctions} from "./util/Utils";
+import {alert, animate, dispatchEvent, EasingFunctions} from "./util/Utils";
 import {MainMenu} from "./MainMenu";
 import {PopupMarker} from "./PopupMarker";
 import {MarkerSet} from "./markers/MarkerSet";
@@ -73,6 +73,16 @@ export class BlueMapApp {
          *      startLocation: string,
          *      mapDataRoot: string,
          *      liveDataRoot: string,
+         *      embeddedMode: boolean,
+         *      disableHashUpdate: boolean,
+         *      disablePopupMarker: boolean,
+         *      loadPlayerMarkers: boolean,
+         *      hideMapMenu: boolean,
+         *      hideMarkerMenu: boolean,
+         *      hidePlayersMenu: boolean,
+         *      hideSettingsMenu: boolean,
+         *      hideInfoMenu: boolean,
+         *      allowedViews: string[],
          *      maps: string[],
          *      scripts: string[],
          *      styles: string[]
@@ -104,6 +114,18 @@ export class BlueMapApp {
             screenshot: {
                 clipboard: true
             },
+            ui: {
+                embeddedMode: false,
+                disableHashUpdate: false,
+                disablePopupMarker: false,
+                loadPlayerMarkers: true,
+                hideMapMenu: false,
+                hideMarkerMenu: false,
+                hidePlayersMenu: false,
+                hideSettingsMenu: false,
+                hideInfoMenu: false,
+                allowedViews: []
+            },
             debug: false
         });
 
@@ -111,17 +133,15 @@ export class BlueMapApp {
         this.updateControlsSettings();
         this.initGeneralEvents();
 
-        // popup on click
-        this.popupMarkerSet = new MarkerSet("bm-popup-set");
-        this.popupMarkerSet.data.toggleable = false;
-        this.popupMarker = new PopupMarker("bm-popup", this.appState, this.events);
-        this.popupMarkerSet.add(this.popupMarker);
-        this.mapViewer.markers.add(this.popupMarkerSet);
+        this.popupMarkerSet = null;
+        this.popupMarker = null;
 
         this.updateLoop = null;
 
         this.hashUpdateTimeout = null;
         this.viewAnimation = null;
+        this.embedApi = this.createEmbedApi();
+        window.BlueMapEmbed = this.embedApi;
     }
 
 
@@ -136,6 +156,8 @@ export class BlueMapApp {
 
         // load settings
         await this.getSettings();
+        this.applySettingsToUi();
+        this.configurePopupMarker();
         this.mapControls.minDistance = this.settings.minZoomDistance;
         this.mapControls.maxDistance = this.settings.maxZoomDistance;
 
@@ -173,7 +195,9 @@ export class BlueMapApp {
         }
 
         // map position address
-        window.addEventListener("hashchange", this.loadPageAddress);
+        if (!this.appState.ui.disableHashUpdate) {
+            window.addEventListener("hashchange", this.loadPageAddress);
+        }
         this.events.addEventListener("bluemapCameraMoved", this.cameraMoved);
         this.events.addEventListener("bluemapMapInteraction", this.mapInteraction);
 
@@ -185,12 +209,14 @@ export class BlueMapApp {
         this.saveUserSettings();
 
         // load settings-scripts
-        if (this.settings.scripts) for (let scriptUrl of this.settings.scripts) {
-            let scriptElement = document.createElement("script");
-            scriptElement.src = scriptUrl;
-            alert(this.events, "Loading script: " + scriptUrl, "fine");
-            document.body.appendChild(scriptElement);
+        if (this.settings.scripts) {
+            for (let scriptUrl of this.settings.scripts) {
+                alert(this.events, "Loading script: " + scriptUrl, "fine");
+            }
+            await Promise.all(this.settings.scripts.map(scriptUrl => this.loadExternalScript(scriptUrl)));
         }
+
+        this.dispatchAppReady();
     }
 
     update = async () => {
@@ -256,6 +282,7 @@ export class BlueMapApp {
         if (this.markerFileManager) this.markerFileManager.dispose();
 
         await this.mapViewer.switchMap(map)
+        this.applyMapViewConstraints(map);
 
         if (resetCamera || !this.mapViewer.map.hasView(this.appState.controls.state))
             this.resetCamera();
@@ -266,6 +293,8 @@ export class BlueMapApp {
             this.initPlayerMarkerManager(),
             this.initMarkerFileManager()
         ]);
+
+        this.dispatchMapChanged();
     }
 
     resetCamera() {
@@ -327,6 +356,8 @@ export class BlueMapApp {
             return sort;
         });
 
+        maps.forEach(map => this.applyMapViewConstraints(map));
+
         return maps;
     }
 
@@ -348,6 +379,16 @@ export class BlueMapApp {
                 lowresSliderMin: 500,
                 mapDataRoot: "maps",
                 liveDataRoot: "maps",
+                embeddedMode: false,
+                disableHashUpdate: false,
+                disablePopupMarker: false,
+                loadPlayerMarkers: true,
+                hideMapMenu: false,
+                hideMarkerMenu: false,
+                hidePlayersMenu: false,
+                hideSettingsMenu: false,
+                hideInfoMenu: false,
+                allowedViews: [],
                 maps: [
                     "world",
                     "world_the_end",
@@ -402,6 +443,8 @@ export class BlueMapApp {
         if (this.playerMarkerManager)
             this.playerMarkerManager.dispose()
 
+        if (!this.settings.loadPlayerMarkers) return;
+
         const map = this.mapViewer.map;
         if (!map) return;
 
@@ -449,6 +492,54 @@ export class BlueMapApp {
         this.freeFlightControls.mouseAngle.speedRight = -2 * this.appState.controls.mouseSensitivity * mouseInvert;
     }
 
+    applySettingsToUi() {
+        Object.assign(this.appState.ui, {
+            embeddedMode: !!this.settings.embeddedMode,
+            disableHashUpdate: !!this.settings.disableHashUpdate,
+            disablePopupMarker: !!this.settings.disablePopupMarker,
+            loadPlayerMarkers: !!this.settings.loadPlayerMarkers,
+            hideMapMenu: !!this.settings.hideMapMenu,
+            hideMarkerMenu: !!this.settings.hideMarkerMenu,
+            hidePlayersMenu: !!this.settings.hidePlayersMenu,
+            hideSettingsMenu: !!this.settings.hideSettingsMenu,
+            hideInfoMenu: !!this.settings.hideInfoMenu,
+            allowedViews: Array.isArray(this.settings.allowedViews)
+                ? this.settings.allowedViews.map(view => String(view).toLowerCase())
+                : []
+        });
+    }
+
+    configurePopupMarker() {
+        if (this.appState.ui.disablePopupMarker) {
+            if (this.popupMarkerSet) this.mapViewer.markers.remove(this.popupMarkerSet);
+            this.popupMarkerSet = null;
+            this.popupMarker = null;
+            return;
+        }
+
+        if (this.popupMarkerSet) return;
+
+        this.popupMarkerSet = new MarkerSet("bm-popup-set");
+        this.popupMarkerSet.data.toggleable = false;
+        this.popupMarker = new PopupMarker("bm-popup", this.appState, this.events);
+        this.popupMarkerSet.add(this.popupMarker);
+        this.mapViewer.markers.add(this.popupMarkerSet);
+    }
+
+    applyMapViewConstraints(map) {
+        const allowedViews = this.appState.ui.allowedViews;
+        if (!map || allowedViews.length === 0) return;
+
+        map.data.perspectiveView = map.data.perspectiveView && allowedViews.includes("perspective");
+        map.data.flatView = map.data.flatView && allowedViews.includes("flat");
+        map.data.freeFlightView = map.data.freeFlightView && allowedViews.includes("free");
+
+        map.data.views = [];
+        if (map.data.perspectiveView) map.data.views.push("perspective");
+        if (map.data.flatView) map.data.views.push("flat");
+        if (map.data.freeFlightView) map.data.views.push("free");
+    }
+
     initGeneralEvents() {
         //close menu on fullscreen
         document.addEventListener("fullscreenchange", evt => {
@@ -490,6 +581,7 @@ export class BlueMapApp {
             if (finished){
                 cm.controls = this.mapControls;
                 this.updatePageAddress();
+                this.dispatchViewChanged();
             }
         });
 
@@ -524,6 +616,7 @@ export class BlueMapApp {
             if (finished){
                 cm.controls = this.mapControls;
                 this.updatePageAddress();
+                this.dispatchViewChanged();
             }
         });
 
@@ -560,6 +653,7 @@ export class BlueMapApp {
             if (finished){
                 cm.controls = this.freeFlightControls;
                 this.updatePageAddress();
+                this.dispatchViewChanged();
             }
         });
 
@@ -700,6 +794,10 @@ export class BlueMapApp {
     }
 
     cameraMoved = () => {
+        if (this.appState.ui.disableHashUpdate) {
+            this.lastCameraMove = Date.now();
+            return;
+        }
         if (this.hashUpdateTimeout) clearTimeout(this.hashUpdateTimeout);
         this.hashUpdateTimeout = setTimeout(this.updatePageAddress, 1500);
         this.lastCameraMove = Date.now();
@@ -738,7 +836,9 @@ export class BlueMapApp {
             hash += ":" + this.appState.controls.state;
         }
 
-        history.replaceState(undefined, undefined, hash);
+        if (!this.appState.ui.disableHashUpdate) {
+            history.replaceState(undefined, undefined, hash);
+        }
 
         document.title = i18n.t("pageTitle", {
             map: this.mapViewer.map ? this.mapViewer.map.data.name : "?",
@@ -747,7 +847,9 @@ export class BlueMapApp {
     }
 
     loadPageAddress = async () => {
-        let hash = window.location.hash?.substring(1) || this.settings.startLocation || "";
+        let hash = this.appState.ui.disableHashUpdate ?
+            (this.settings.startLocation || "") :
+            (window.location.hash?.substring(1) || this.settings.startLocation || "");
         let values = hash.split(":");
 
         // only world is provided
@@ -818,6 +920,128 @@ export class BlueMapApp {
                 cm.position.z = MathUtils.lerp(startZ, targetZ, ep);
             }, 500);
         }
+    }
+
+    async loadExternalScript(scriptUrl) {
+        return new Promise((resolve, reject) => {
+            let scriptElement = document.createElement("script");
+            scriptElement.src = scriptUrl;
+            scriptElement.onload = () => resolve();
+            scriptElement.onerror = () => reject(new Error(`Failed to load script '${scriptUrl}'`));
+            document.body.appendChild(scriptElement);
+        });
+    }
+
+    createEmbedApi() {
+        return {
+            version: 1,
+            getApp: () => this,
+            getState: () => ({
+                mapId: this.mapViewer.map?.data?.id || null,
+                view: this.appState.controls.state,
+                embeddedMode: this.appState.ui.embeddedMode
+            }),
+            setView: view => {
+                switch (String(view).toLowerCase()) {
+                    case "flat": this.setFlatView(300); break;
+                    case "free": this.setFreeFlight(300); break;
+                    default: this.setPerspectiveView(300); break;
+                }
+            },
+            flyTo: (position, options = {}) => this.flyTo(position, options),
+            focusMarker: markerId => this.focusMarker(markerId),
+            setLayerVisibility: (layerId, visible) => this.setLayerVisibility(layerId, visible)
+        };
+    }
+
+    flyTo(position, options = {}) {
+        let cm = this.mapViewer.controlsManager;
+        let startX = cm.position.x;
+        let startY = cm.position.y;
+        let startZ = cm.position.z;
+        let startDistance = cm.distance;
+        let targetDistance = options.distance ?? startDistance;
+        let targetY = position.y ?? startY;
+
+        if (this.viewAnimation) this.viewAnimation.cancel();
+        this.viewAnimation = animate(progress => {
+            let ep = EasingFunctions.easeInOutQuad(progress);
+            cm.position.x = MathUtils.lerp(startX, position.x, ep);
+            cm.position.y = MathUtils.lerp(startY, targetY, ep);
+            cm.position.z = MathUtils.lerp(startZ, position.z, ep);
+            cm.distance = MathUtils.lerp(startDistance, targetDistance, ep);
+        }, options.duration ?? 500, finished => {
+            if (finished) this.updatePageAddress();
+        });
+    }
+
+    focusMarker(markerId) {
+        let marker = this.findMarker(markerId, this.mapViewer.markers);
+        if (!marker) return false;
+
+        this.flyTo(marker.position, {distance: 150, duration: 500});
+        return true;
+    }
+
+    setLayerVisibility(layerId, visible) {
+        let markerSet = this.findMarkerSet(layerId, this.mapViewer.markers);
+        if (!markerSet) return false;
+        markerSet.visible = !!visible;
+        markerSet.data.saveState?.();
+        return true;
+    }
+
+    findMarkerSet(layerId, markerSet) {
+        if (!markerSet) return null;
+        if (markerSet.data?.id === layerId) return markerSet;
+        for (let childSet of markerSet.markerSets.values()) {
+            let match = this.findMarkerSet(layerId, childSet);
+            if (match) return match;
+        }
+        return null;
+    }
+
+    findMarker(markerId, markerSet) {
+        if (!markerSet) return null;
+        let ownMarker = markerSet.markers.get(markerId);
+        if (ownMarker) return ownMarker;
+        for (let childSet of markerSet.markerSets.values()) {
+            let match = this.findMarker(markerId, childSet);
+            if (match) return match;
+        }
+        return null;
+    }
+
+    dispatchAppReady() {
+        let detail = {
+            app: this,
+            api: this.embedApi,
+            map: this.mapViewer.map?.data || null,
+            rootElement: this.events
+        };
+        dispatchEvent(this.events, "bluemapAppReady", detail);
+        dispatchEvent(window, "bluemapAppReady", detail);
+    }
+
+    dispatchMapChanged() {
+        let detail = {
+            app: this,
+            api: this.embedApi,
+            map: this.mapViewer.map?.data || null
+        };
+        dispatchEvent(this.events, "bluemapMapChanged", detail);
+        dispatchEvent(window, "bluemapMapChanged", detail);
+    }
+
+    dispatchViewChanged() {
+        let detail = {
+            app: this,
+            api: this.embedApi,
+            map: this.mapViewer.map?.data || null,
+            view: this.appState.controls.state
+        };
+        dispatchEvent(this.events, "bluemapViewChanged", detail);
+        dispatchEvent(window, "bluemapViewChanged", detail);
     }
 
     takeScreenshot = () => {

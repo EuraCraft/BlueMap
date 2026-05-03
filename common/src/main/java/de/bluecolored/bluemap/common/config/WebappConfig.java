@@ -28,6 +28,7 @@ import lombok.Getter;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -63,6 +64,17 @@ public class WebappConfig {
 
     private String mapDataRoot = "maps";
     private String liveDataRoot = "maps";
+
+    private boolean embeddedMode = false;
+    private boolean disableHashUpdate = false;
+    private boolean disablePopupMarker = false;
+    private boolean loadPlayerMarkers = true;
+    private boolean hideMapMenu = false;
+    private boolean hideMarkerMenu = false;
+    private boolean hidePlayersMenu = false;
+    private boolean hideSettingsMenu = false;
+    private boolean hideInfoMenu = false;
+    private List<String> allowedViews = List.of();
 
     private Set<String> scripts = new HashSet<>();
     private Set<String> styles = new HashSet<>();

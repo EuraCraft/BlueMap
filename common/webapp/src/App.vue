@@ -1,5 +1,10 @@
 <template>
-  <div id="app" :class="{'theme-light': appState.theme === 'light', 'theme-dark': appState.theme === 'dark', 'theme-contrast': appState.theme === 'contrast'}">
+  <div id="app" :class="{
+    'theme-light': appState.theme === 'light',
+    'theme-dark': appState.theme === 'dark',
+    'theme-contrast': appState.theme === 'contrast',
+    'embedded-mode': appState.ui.embeddedMode
+  }">
     <FreeFlightMobileControls v-if="mapViewer.mapState === 'loaded' && appState.controls.state === 'free'" />
     <ZoomButtons v-if="showMapMenu && appState.controls.showZoomButtons && appState.controls.state !== 'free'" />
     <ControlBar />
@@ -24,7 +29,7 @@ export default {
   },
   computed: {
     showMapMenu() {
-      return this.mapViewer.mapState === "loading" || this.mapViewer.mapState === "loaded";
+      return !this.appState.ui.hideMapMenu && (this.mapViewer.mapState === "loading" || this.mapViewer.mapState === "loaded");
     }
   },
   data() {

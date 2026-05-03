@@ -40,6 +40,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 public class WebFilesManager {
@@ -143,6 +144,17 @@ public class WebFilesManager {
         private String mapDataRoot = "maps";
         private String liveDataRoot = "maps";
 
+        private boolean embeddedMode = false;
+        private boolean disableHashUpdate = false;
+        private boolean disablePopupMarker = false;
+        private boolean loadPlayerMarkers = true;
+        private boolean hideMapMenu = false;
+        private boolean hideMarkerMenu = false;
+        private boolean hidePlayersMenu = false;
+        private boolean hideSettingsMenu = false;
+        private boolean hideInfoMenu = false;
+        private List<String> allowedViews = List.of();
+
         private Set<String> maps = new HashSet<>();
         private Set<String> scripts = new HashSet<>();
         private Set<String> styles = new HashSet<>();
@@ -166,6 +178,16 @@ public class WebFilesManager {
 
             this.mapDataRoot = config.getMapDataRoot();
             this.liveDataRoot = config.getLiveDataRoot();
+            this.embeddedMode = config.isEmbeddedMode();
+            this.disableHashUpdate = config.isDisableHashUpdate();
+            this.disablePopupMarker = config.isDisablePopupMarker();
+            this.loadPlayerMarkers = config.isLoadPlayerMarkers();
+            this.hideMapMenu = config.isHideMapMenu();
+            this.hideMarkerMenu = config.isHideMarkerMenu();
+            this.hidePlayersMenu = config.isHidePlayersMenu();
+            this.hideSettingsMenu = config.isHideSettingsMenu();
+            this.hideInfoMenu = config.isHideInfoMenu();
+            this.allowedViews = List.copyOf(config.getAllowedViews());
 
             this.styles.clear();
             this.scripts.clear();

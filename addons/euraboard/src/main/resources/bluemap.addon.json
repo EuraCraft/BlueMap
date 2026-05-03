@@ -1,0 +1,4 @@
+{
+  "id": "euraboard",
+  "entrypoint": "de.bluecolored.bluemap.addons.euraboard.EuraBoardAddon"
+}
