@@ -1,0 +1,20 @@
+.embedded-mode .bm-marker-html.euraboard-property,
+.embedded-mode .bm-marker-html.euraboard-territory,
+.embedded-mode .bm-marker-html.euraboard-event {
+    pointer-events: auto;
+}
+
+.embedded-mode .bm-marker-html.euraboard-property {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(36, 111, 255, 0.15);
+}
+
+.embedded-mode .bm-marker-html.euraboard-territory {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(0, 180, 120, 0.16);
+}
+
+.embedded-mode .bm-marker-html.euraboard-event {
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: rgba(255, 140, 0, 0.16);
+}
