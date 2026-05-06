@@ -13,6 +13,13 @@
     let bluemapApp = null;
     let propertyLayer = null;
     let labelLayer = null;
+    let expectedParentOrigin = null;
+
+    try {
+        expectedParentOrigin = document.referrer ? new URL(document.referrer).origin : null;
+    } catch {
+        expectedParentOrigin = null;
+    }
 
     function emit(name, detail) {
         window.dispatchEvent(new CustomEvent(name, { detail }));
@@ -20,8 +27,13 @@
             window.parent.postMessage({
                 type: name,
                 detail,
-            }, "*");
+            }, expectedParentOrigin || "*");
         }
+    }
+
+    function isTrustedParentMessage(event) {
+        if (!window.parent || event.source !== window.parent) return false;
+        return !expectedParentOrigin || event.origin === expectedParentOrigin;
     }
 
     async function loadJson(url) {
@@ -307,6 +319,8 @@
     }
 
     function onHostCommand(event) {
+        if (event instanceof MessageEvent && !isTrustedParentMessage(event)) return;
+
         const command = event.data && typeof event.data === "object" ? event.data : event.detail;
         if (!command || command.type !== HOST_COMMAND_EVENT) return;
 
@@ -335,6 +349,7 @@
 
     window.EuraBoardBlueMapBridge = {
         version: 2,
+        parentOrigin: expectedParentOrigin,
         setEntityResolver(resolver) {
             entityResolver = resolver;
         },

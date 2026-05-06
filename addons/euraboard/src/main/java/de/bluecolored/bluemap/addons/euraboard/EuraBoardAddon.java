@@ -29,7 +29,7 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -88,13 +88,13 @@ public class EuraBoardAddon implements Runnable {
 
         Files.createDirectories(addonRoot);
 
-        copyResourceIfMissing("web/euraboard-bridge.js", addonRoot.resolve("euraboard-bridge.js"));
-        copyResourceIfMissing("web/euraboard-map.css", addonRoot.resolve("euraboard-map.css"));
-        copyResourceIfMissing("web/euraboard.config.json", addonRoot.resolve("euraboard.config.json"));
-        copyResourceIfMissing("web/properties.json", addonRoot.resolve("properties.json"));
-        copyResourceIfMissing("web/demo-host.html", addonRoot.resolve("demo-host.html"));
-        copyResourceIfMissing("web/demo-host.css", addonRoot.resolve("demo-host.css"));
-        copyResourceIfMissing("web/demo-host.js", addonRoot.resolve("demo-host.js"));
+        copyResourceIfChanged("web/euraboard-bridge.js", addonRoot.resolve("euraboard-bridge.js"));
+        copyResourceIfChanged("web/euraboard-map.css", addonRoot.resolve("euraboard-map.css"));
+        copyResourceIfChanged("web/euraboard.config.json", addonRoot.resolve("euraboard.config.json"));
+        copyResourceIfChanged("web/properties.json", addonRoot.resolve("properties.json"));
+        copyResourceIfChanged("web/demo-host.html", addonRoot.resolve("demo-host.html"));
+        copyResourceIfChanged("web/demo-host.css", addonRoot.resolve("demo-host.css"));
+        copyResourceIfChanged("web/demo-host.js", addonRoot.resolve("demo-host.js"));
 
         webApp.getClass().getMethod("registerScript", String.class)
                 .invoke(webApp, ADDON_PATH + "/euraboard-bridge.js");
@@ -102,13 +102,14 @@ public class EuraBoardAddon implements Runnable {
                 .invoke(webApp, ADDON_PATH + "/euraboard-map.css");
     }
 
-    private void copyResourceIfMissing(String resourcePath, Path outputPath) throws IOException {
-        if (Files.exists(outputPath)) return;
-
+    private void copyResourceIfChanged(String resourcePath, Path outputPath) throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(resourcePath)) {
             if (in == null) throw new IOException("Missing addon resource: " + resourcePath);
+            byte[] resourceBytes = in.readAllBytes();
+            if (Files.exists(outputPath) && Arrays.equals(resourceBytes, Files.readAllBytes(outputPath))) return;
+
             Files.createDirectories(outputPath.getParent());
-            Files.copy(in, outputPath, StandardCopyOption.REPLACE_EXISTING);
+            Files.write(outputPath, resourceBytes);
         }
     }
 

@@ -229,6 +229,8 @@ mkdir -p bluemap/web/addons/euraboard
 cp addons/euraboard/src/main/resources/web/* bluemap/web/addons/euraboard/
 ```
 
+The addon also writes these files at startup. It updates an existing file when the resource bundled in the jar differs from the file already present in BlueMap's webroot. This matters for `euraboard-bridge.js`: older addon builds only copied missing files, so restarting the server could keep serving a stale bridge.
+
 4. Confirm from EuraBoard:
 
 ```bash
