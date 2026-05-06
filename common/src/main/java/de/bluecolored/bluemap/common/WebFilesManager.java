@@ -105,7 +105,16 @@ public class WebFilesManager {
     }
 
     public boolean filesNeedUpdate() {
-        return !Files.exists(webRoot.resolve("index.html"));
+        if (!Files.exists(webRoot.resolve("index.html"))) return true;
+        if (!Files.exists(getSettingsFile())) return true;
+
+        try (BufferedReader reader = Files.newBufferedReader(getSettingsFile())) {
+            Settings webrootSettings = GSON.fromJson(reader, Settings.class);
+            return webrootSettings == null || !BlueMap.VERSION.equals(webrootSettings.version);
+        } catch (IOException ex) {
+            Logger.global.logWarning("Failed to read webapp settings version, updating webapp files: " + ex);
+            return true;
+        }
     }
 
     public void updateFiles() throws IOException {
