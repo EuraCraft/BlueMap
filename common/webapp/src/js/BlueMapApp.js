@@ -528,7 +528,19 @@ export class BlueMapApp {
 
     applyMapViewConstraints(map) {
         const allowedViews = this.appState.ui.allowedViews;
-        if (!map || allowedViews.length === 0) return;
+        if (!map) return;
+
+        if (this.appState.ui.hidePlayersMenu || !this.appState.ui.loadPlayerMarkers) {
+            map.data.freeFlightView = false;
+        }
+
+        if (allowedViews.length === 0) {
+            map.data.views = [];
+            if (map.data.perspectiveView) map.data.views.push("perspective");
+            if (map.data.flatView) map.data.views.push("flat");
+            if (map.data.freeFlightView) map.data.views.push("free");
+            return;
+        }
 
         map.data.perspectiveView = map.data.perspectiveView && allowedViews.includes("perspective");
         map.data.flatView = map.data.flatView && allowedViews.includes("flat");

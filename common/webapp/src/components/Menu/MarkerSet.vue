@@ -42,6 +42,7 @@ export default {
     filteredMarkerSetCount() {
       let count = 0;
       for (let markerSet of this.markerSet.markerSets) {
+        if (this.hidePlayerUi && markerSet.id === "bm-players") continue;
         if (markerSet.listed) count++;
       }
       return count;
@@ -49,6 +50,7 @@ export default {
     filteredMarkerCount() {
       let count = 0;
       for (let marker of this.markerSet.markers) {
+        if (this.hidePlayerUi && marker.type === "player") continue;
         if (marker.listed) count++;
       }
       return count;
@@ -59,12 +61,17 @@ export default {
     },
     active() {
       for (let marker of this.markerSet.markers) {
+        if (this.hidePlayerUi && marker.type === "player") continue;
         if (marker.listed) return true;
       }
       for (let markerSet of this.markerSet.markerSets) {
+        if (this.hidePlayerUi && markerSet.id === "bm-players") continue;
         if (markerSet.listed) return true;
       }
       return false;
+    },
+    hidePlayerUi() {
+      return this.$bluemap.appState.ui.hidePlayersMenu || !this.$bluemap.appState.ui.loadPlayerMarkers;
     }
   },
   methods: {

@@ -24,12 +24,7 @@
  */
 package de.bluecolored.bluemap.bukkit;
 
-import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import com.github.benmanes.caffeine.cache.LoadingCache;
-import com.mojang.brigadier.tree.LiteralCommandNode;
-import de.bluecolored.bluecommands.brigadier.BrigadierBridge;
-import de.bluecolored.bluemap.common.commands.BrigadierExecutionHandler;
-import de.bluecolored.bluemap.common.commands.Commands;
 import de.bluecolored.bluemap.common.plugin.Plugin;
 import de.bluecolored.bluemap.common.serverinterface.Player;
 import de.bluecolored.bluemap.common.serverinterface.Server;
@@ -39,24 +34,33 @@ import de.bluecolored.bluemap.core.logger.JavaLogger;
 import de.bluecolored.bluemap.core.logger.Logger;
 import de.bluecolored.bluemap.core.util.Caches;
 import de.bluecolored.bluemap.core.util.Key;
-import io.papermc.paper.ServerBuildInfo;
-import io.papermc.paper.command.brigadier.CommandSourceStack;
-import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bstats.bukkit.Metrics;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.command.CommandMap;
+import org.bukkit.command.defaults.BukkitCommand;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class BukkitPlugin extends JavaPlugin implements Server, Listener {
 
@@ -64,11 +68,12 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
 
     private final Plugin pluginInstance;
     private final EventForwarder eventForwarder;
+    private final BukkitCommands commands;
+    private final String minecraftVersion;
 
+    private int playerUpdateIndex = 0;
     private final Map<UUID, Player> onlinePlayerMap;
     private final List<BukkitPlayer> onlinePlayerList;
-
-    private final Collection<ScheduledTask> scheduledTasks;
 
     private final LoadingCache<World, ServerWorld> worlds;
 
@@ -76,13 +81,27 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
         Logger.global.clear();
         Logger.global.put(new JavaLogger(getLogger()));
 
+        String version = null;
+        try {
+            String versionString = getServer().getBukkitVersion();
+            Matcher versionMatcher = Pattern.compile("(\\d+(?:\\.\\d+){1,2})[-_].*").matcher(versionString);
+            if (!versionMatcher.matches()) throw new IllegalArgumentException();
+            version = versionMatcher.group(1);
+
+            if (version.endsWith(".0"))
+                version = version.substring(0, version.length() - 2);
+
+        } catch (IllegalArgumentException e) {
+            Logger.global.logWarning("Failed to detect the minecraft version of this server! Using latest version.");
+        }
+        this.minecraftVersion = version;
+
         this.onlinePlayerMap = new ConcurrentHashMap<>();
         this.onlinePlayerList = Collections.synchronizedList(new ArrayList<>());
 
-        this.scheduledTasks = Collections.synchronizedCollection(Collections.newSetFromMap(new WeakHashMap<>()));
-
         this.eventForwarder = new EventForwarder();
         this.pluginInstance = new Plugin("paper", this);
+        this.commands = new BukkitCommands(this.pluginInstance);
 
         this.worlds = Caches.with()
                 .weakKeys()
@@ -95,73 +114,64 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
     @Override
     public void onEnable() {
 
-        //save world so the level.dat is present on new worlds
-        if (!FoliaSupport.IS_FOLIA) {
-            Logger.global.logInfo("Saving all worlds once, to make sure the level.dat is present...");
-            for (World world : getServer().getWorlds()) {
-                world.save();
-            }
+        Logger.global.logInfo("Saving all worlds once, to make sure the level.dat is present...");
+        for (World world : getServer().getWorlds()) {
+            world.save();
         }
 
-        //register events
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(eventForwarder, this);
 
-        //register commands
-        //noinspection UnstableApiUsage
-        this.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, commands -> {
+        try {
+            final Field bukkitCommandMap = Bukkit.getServer().getClass().getDeclaredField("commandMap");
 
-            BrigadierBridge.createCommandNodes(
-                    Commands.create(pluginInstance),
-                    new BrigadierExecutionHandler(pluginInstance),
-                    BukkitCommandSource::new
-            ).forEach(command -> {
-                //noinspection UnstableApiUsage
-                if (command instanceof LiteralCommandNode<CommandSourceStack> literal) {
-                    //noinspection UnstableApiUsage
-                    commands.registrar().register(literal);
-                }
-            });
+            bukkitCommandMap.setAccessible(true);
+            CommandMap commandMap = (CommandMap) bukkitCommandMap.get(Bukkit.getServer());
 
-        });
+            for (BukkitCommand command : commands.getRootCommands()) {
+                commandMap.register("bluemap", command);
+            }
+        } catch(NoSuchFieldException | SecurityException | IllegalAccessException e) {
+            Logger.global.logError("Failed to register commands!", e);
+        }
 
-        //update online-player collections
+        getServer().getPluginManager().registerEvents(commands, this);
+
         this.onlinePlayerList.clear();
         this.onlinePlayerMap.clear();
         for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
-            initPlayer(player);
+            BukkitPlayer bukkitPlayer = new BukkitPlayer(player);
+            onlinePlayerMap.put(player.getUniqueId(), bukkitPlayer);
+            onlinePlayerList.add(bukkitPlayer);
         }
 
-        //load bluemap
-        new Thread(() -> {
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
             try {
                 Logger.global.logInfo("Loading...");
                 this.pluginInstance.load();
                 if (pluginInstance.isLoaded()) Logger.global.logInfo("Loaded!");
+
+                getServer().getScheduler().runTaskTimer(this, this::updateSomePlayers, 1, 1);
             } catch (IOException | RuntimeException e) {
                 Logger.global.logError("Failed to load!", e);
                 this.pluginInstance.unload();
             }
-        }, "BlueMap-Load").start();
+        });
 
-        //bstats
         new Metrics(this, 5912);
     }
 
     @Override
     public void onDisable() {
         Logger.global.logInfo("Stopping...");
-        scheduledTasks.forEach(task -> {
-            if (task != null) task.cancel();
-        });
-        scheduledTasks.clear();
+        getServer().getScheduler().cancelTasks(this);
         pluginInstance.unload();
         Logger.global.logInfo("Saved and stopped!");
     }
 
     @Override
     public String getMinecraftVersion() {
-        return ServerBuildInfo.buildInfo().minecraftVersionId();
+        return this.minecraftVersion;
     }
 
     @Override
@@ -218,7 +228,7 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
 
     @Override
     public Optional<Path> getModsFolder() {
-        return Optional.of(Path.of("mods")); // in case this is a Bukkit/Forge hybrid
+        return Optional.of(Path.of("mods"));
     }
 
     public Plugin getPlugin() {
@@ -231,7 +241,9 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerJoin(PlayerJoinEvent evt) {
-        initPlayer(evt.getPlayer());
+        BukkitPlayer player = new BukkitPlayer(evt.getPlayer());
+        onlinePlayerMap.put(evt.getPlayer().getUniqueId(), player);
+        onlinePlayerList.add(player);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -244,8 +256,13 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPlayerRespawn(PlayerPostRespawnEvent evt) {
-        initPlayer(evt.getPlayer());
+    public void onPlayerRespawn(PlayerRespawnEvent evt) {
+        UUID playerUUID = evt.getPlayer().getUniqueId();
+        onlinePlayerMap.put(playerUUID, new BukkitPlayer(evt.getPlayer()));
+        synchronized (onlinePlayerList) {
+            onlinePlayerList.removeIf(p -> p.getUuid().equals(playerUUID));
+            onlinePlayerList.add((BukkitPlayer) onlinePlayerMap.get(playerUUID));
+        }
     }
 
     @Override
@@ -253,17 +270,21 @@ public class BukkitPlugin extends JavaPlugin implements Server, Listener {
         return onlinePlayerMap.values();
     }
 
-    private void initPlayer(org.bukkit.entity.Player bukkitPlayer) {
-        BukkitPlayer player = new BukkitPlayer(bukkitPlayer);
-        onlinePlayerMap.put(bukkitPlayer.getUniqueId(), player);
-        onlinePlayerList.add(player);
+    private void updateSomePlayers() {
+        int onlinePlayerCount = onlinePlayerList.size();
+        if (onlinePlayerCount == 0) return;
 
-        // update player every 20 seconds
-        scheduledTasks.add(
-            bukkitPlayer.getScheduler().runAtFixedRate(this, task -> {
-                player.update();
-            }, null, 20, 20)
-        );
+        int playersToBeUpdated = onlinePlayerCount / 20;
+        if (playersToBeUpdated == 0) playersToBeUpdated = 1;
+
+        for (int i = 0; i < playersToBeUpdated; i++) {
+            playerUpdateIndex++;
+            if (playerUpdateIndex >= 20 && playerUpdateIndex >= onlinePlayerCount) playerUpdateIndex = 0;
+
+            if (playerUpdateIndex < onlinePlayerCount) {
+                onlinePlayerList.get(playerUpdateIndex).update();
+            }
+        }
     }
 
 }

@@ -3,7 +3,7 @@
     <Group v-if="showViewControls" :title="$t('controls.title')" >
       <SimpleButton v-if="mapViewer.map.perspectiveView" :active="appState.controls.state === 'perspective'" @action="$bluemap.setPerspectiveView(500, appState.controls.state === 'free' ? 100 : 0)">{{$t('controls.perspective.button')}}</SimpleButton>
       <SimpleButton v-if="mapViewer.map.flatView" :active="appState.controls.state === 'flat'" @action="$bluemap.setFlatView(500, appState.controls.state === 'free' ? 100 : 0)">{{$t('controls.flatView.button')}}</SimpleButton>
-      <SimpleButton v-if="mapViewer.map.freeFlightView" :active="appState.controls.state === 'free'" @action="$bluemap.setFreeFlight(500)">{{$t('controls.freeFlight.button')}}</SimpleButton>
+      <SimpleButton v-if="showFreeFlightView" :active="appState.controls.state === 'free'" @action="$bluemap.setFreeFlight(500)">{{$t('controls.freeFlight.button')}}</SimpleButton>
     </Group>
 
     <Group :title="$t('lighting.title')">
@@ -32,7 +32,7 @@
       <SwitchButton :on="appState.controls.showZoomButtons" @action="appState.controls.showZoomButtons = !appState.controls.showZoomButtons; $bluemap.saveUserSettings()">{{ $t("mapControls.showZoomButtons") }}</SwitchButton>
     </Group>
 
-    <Group :title="$t('freeFlightControls.title')">
+    <Group v-if="showFreeFlightView" :title="$t('freeFlightControls.title')">
       <Slider :value="appState.controls.mouseSensitivity" :min="0.1" :max="5" :step="0.05"
               @update="appState.controls.mouseSensitivity = $event; $bluemap.updateControlsSettings();" @lazy="$bluemap.saveUserSettings()">{{ $t("freeFlightControls.mouseSensitivity") }}</Slider>
       <SwitchButton :on="appState.controls.invertMouse" @action="appState.controls.invertMouse = !appState.controls.invertMouse; $bluemap.updateControlsSettings(); $bluemap.saveUserSettings()">{{ $t("freeFlightControls.invertMouseY") }}</SwitchButton>
@@ -109,7 +109,15 @@ name: "SettingsMenu",
   computed: {
     showViewControls() {
       if (!this.mapViewer.map) return false;
-      return this.mapViewer.map.views.length > 1;
+      let viewCount = 0;
+      if (this.mapViewer.map.perspectiveView) viewCount++;
+      if (this.mapViewer.map.flatView) viewCount++;
+      if (this.showFreeFlightView) viewCount++;
+      return viewCount > 1;
+    },
+    showFreeFlightView() {
+      if (!this.mapViewer.map) return false;
+      return this.mapViewer.map.freeFlightView && !this.appState.ui.hidePlayersMenu && this.appState.ui.loadPlayerMarkers;
     }
   },
   methods: {

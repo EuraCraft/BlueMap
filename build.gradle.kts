@@ -51,37 +51,43 @@ tasks.register<Sync>("assembleReleaseBundle") {
     into(releaseBundleDirectory)
 
     from(releaseDirectory) {
-        include("bluemap-*-cli.jar")
+        include("bluemap-${project.version}-cli.jar")
         rename { "bluemap-cli.jar" }
         into("artifacts")
     }
 
     from(releaseDirectory) {
-        include("bluemap-*-fabric.jar")
+        include("bluemap-${project.version}-fabric.jar")
         rename { "bluemap-fabric.jar" }
         into("artifacts")
     }
 
     from(releaseDirectory) {
-        include("bluemap-*-forge.jar")
+        include("bluemap-${project.version}-forge.jar")
         rename { "bluemap-forge.jar" }
         into("artifacts")
     }
 
     from(releaseDirectory) {
-        include("bluemap-*-webapp.zip")
+        include("bluemap-${project.version}-paper.jar")
+        rename { "bluemap-paper.jar" }
+        into("artifacts")
+    }
+
+    from(releaseDirectory) {
+        include("bluemap-${project.version}-webapp.zip")
         rename { "bluemap-webapp.zip" }
         into("webapp")
     }
 
     from(releaseDirectory) {
-        include("bluemap-*-euraboard-addon.jar")
+        include("bluemap-${project.version}-euraboard-addon.jar")
         rename { "bluemap-euraboard-addon.jar" }
         into("addons")
     }
 
     from(releaseDirectory) {
-        include("bluemap-*-euraboard-demo-host.zip")
+        include("bluemap-${project.version}-euraboard-demo-host.zip")
         rename { "euraboard-demo-host.zip" }
         into("integration")
     }

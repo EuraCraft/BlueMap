@@ -25,14 +25,12 @@
 import MarkerItem from "./MarkerItem.vue";
 import TextInput from "./TextInput.vue";
 import MarkerSet from "./MarkerSet.vue";
-import Group from "./Group.vue";
-import SimpleButton from "./SimpleButton.vue";
 import {MainMenu} from "../../js/MainMenu";
 import ChoiceBox from "./ChoiceBox.vue";
 
 export default {
   name: "MarkerSetMenu",
-  components: {ChoiceBox, SimpleButton, MarkerSet, TextInput, MarkerItem, Group},
+  components: {ChoiceBox, MarkerSet, TextInput, MarkerItem},
   props: {
     menu: MainMenu
   },
@@ -51,6 +49,7 @@ export default {
     },
     filteredMarkers() {
       return this.thisMarkerSet.markers.filter(marker => {
+        if (this.hidePlayerUi && marker.type === "player") return false;
         if (!marker.listed) return false;
         if (!this.filter.search) return true;
         if (marker.id.includesCI(this.filter.search)) return true;
@@ -72,10 +71,14 @@ export default {
     },
     filteredMarkerSets() {
       return this.thisMarkerSet.markerSets.filter(markerSet => {
+        if (this.hidePlayerUi && markerSet.id === "bm-players") return false;
         return markerSet.listed;
       }).sort((a, b) => {
         return (a.sorting || 0) - (b.sorting || 0);
       });
+    },
+    hidePlayerUi() {
+      return this.$bluemap.appState.ui.hidePlayersMenu || !this.$bluemap.appState.ui.loadPlayerMarkers;
     }
   },
   methods: {

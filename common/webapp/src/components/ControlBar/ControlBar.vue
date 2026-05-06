@@ -16,7 +16,7 @@
 			c2.263,0,4.098,1.835,4.098,4.098C19.098,13.899,17.263,15.734,15,15.734z"/>
       </svg>
     </SvgButton>
-    <SvgButton v-if="showMapMenu && !appState.ui.hidePlayersMenu && !playerMarkerSet.fake" class="thin-hide" :title="$t('players.tooltip')" @action="openPlayerList">
+    <SvgButton v-if="showPlayerList" class="thin-hide" :title="$t('players.tooltip')" @action="openPlayerList">
       <svg viewBox="0 0 30 30">
         <g>
           <path d="M8.95,14.477c0.409-0.77,1.298-1.307,2.164-1.309h0.026c-0.053-0.234-0.087-0.488-0.087-0.755
@@ -104,7 +104,17 @@
       },
       showViewControls() {
         if (!this.mapViewer.map) return false;
-        return this.mapViewer.map.views.length > 1;
+        let viewCount = 0;
+        if (this.mapViewer.map.perspectiveView) viewCount++;
+        if (this.mapViewer.map.flatView) viewCount++;
+        if (this.mapViewer.map.freeFlightView && !this.appState.ui.hidePlayersMenu && this.appState.ui.loadPlayerMarkers) viewCount++;
+        return viewCount > 1;
+      },
+      showPlayerList() {
+        return this.showMapMenu
+          && this.appState.ui.loadPlayerMarkers
+          && !this.appState.ui.hidePlayersMenu
+          && !this.playerMarkerSet.fake;
       },
       showMarkerMenu() {
         return this.hasMarkers(this.markers)

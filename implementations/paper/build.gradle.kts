@@ -5,12 +5,12 @@ plugins {
 }
 
 val supportedMinecraftVersions = listOf(
-    "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11"
+    "1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4"
 )
 
 val minecraftVersion = supportedMinecraftVersions.first()
 val paperVersion = "${minecraftVersion}-R0.1-SNAPSHOT"
-val apiVersion = "1.21.6" // paper-version but without minor
+val apiVersion = minecraftVersion
 
 dependencies {
     api ( project( ":common" ) ) {

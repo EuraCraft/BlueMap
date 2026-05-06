@@ -42,7 +42,7 @@ if (hasApiBuild || forceFullBuild) {
     implementation("fabric")
     implementation("forge")
     //implementation("neoforge")
-    //implementation("paper")
+    implementation("paper")
     //implementation("spigot")
     //implementation("sponge")
 } else {

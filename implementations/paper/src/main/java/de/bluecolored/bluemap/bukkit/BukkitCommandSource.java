@@ -25,59 +25,75 @@
 package de.bluecolored.bluemap.bukkit;
 
 import com.flowpowered.math.vector.Vector3d;
+import de.bluecolored.bluemap.common.commands.TextFormat;
 import de.bluecolored.bluemap.common.serverinterface.CommandSource;
 import de.bluecolored.bluemap.common.serverinterface.ServerWorld;
-import de.bluecolored.bluemap.core.logger.Logger;
-import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
+import net.md_5.bungee.chat.ComponentSerializer;
 import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.command.BlockCommandSender;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Entity;
 
 import java.util.Optional;
 
-@SuppressWarnings("UnstableApiUsage")
 public class BukkitCommandSource implements CommandSource {
 
-    private final CommandSourceStack delegate;
+    private final CommandSender delegate;
 
-    public BukkitCommandSource(CommandSourceStack delegate) {
+    public BukkitCommandSource(CommandSender delegate) {
         this.delegate = delegate;
     }
 
     @Override
     public void sendMessage(Component text) {
-        delegate.getSender().sendMessage(text.compact());
+        if (TextFormat.lineCount(text) > 1)
+            text = Component.newline().append(text).appendNewline();
+
+        delegate.spigot().sendMessage(ComponentSerializer.parse(GsonComponentSerializer.gson().serialize(text.compact())));
     }
 
     @Override
     public boolean hasPermission(String permission) {
-        return delegate.getSender().hasPermission(permission);
+        return delegate.hasPermission(permission);
     }
 
     @Override
     public Optional<Vector3d> getPosition() {
-        if (delegate.getSender() instanceof ConsoleCommandSender) return Optional.empty();
+        Location location = getLocation();
 
-        try {
-            Location location = delegate.getLocation();
+        if (location != null) {
             return Optional.of(new Vector3d(location.getX(), location.getY(), location.getZ()));
-        } catch (NullPointerException ex) { // workaround for a paper-bug: https://github.com/PaperMC/Paper/issues/13387
-            return Optional.empty();
         }
+
+        return Optional.empty();
     }
 
     @Override
     public Optional<ServerWorld> getWorld() {
-        if (delegate.getSender() instanceof ConsoleCommandSender) return Optional.empty();
+        Location location = getLocation();
 
-        try {
-            World world = delegate.getLocation().getWorld();
+        if (location != null) {
+            World world = location.getWorld();
             if (world == null) return Optional.empty();
             return Optional.of(BukkitPlugin.getInstance().getServerWorld(world));
-        } catch (NullPointerException ex) { // workaround for a paper-bug: https://github.com/PaperMC/Paper/issues/13387
-            return Optional.empty();
         }
+
+        return Optional.empty();
+    }
+
+    private Location getLocation() {
+        Location location = null;
+        if (delegate instanceof Entity) {
+            location = ((Entity) delegate).getLocation();
+        }
+        if (delegate instanceof BlockCommandSender) {
+            location = ((BlockCommandSender) delegate).getBlock().getLocation();
+        }
+
+        return location;
     }
 
 }

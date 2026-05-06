@@ -1,20 +1,44 @@
-.embedded-mode .bm-marker-html.euraboard-property,
-.embedded-mode .bm-marker-html.euraboard-territory,
-.embedded-mode .bm-marker-html.euraboard-event {
-    pointer-events: auto;
-}
-
 .embedded-mode .bm-marker-html.euraboard-property {
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    background: rgba(36, 111, 255, 0.15);
+    pointer-events: auto;
+    filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.28));
+    transition: filter 160ms ease;
 }
 
-.embedded-mode .bm-marker-html.euraboard-territory {
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    background: rgba(0, 180, 120, 0.16);
+.embedded-mode .bm-marker-html.euraboard-property .euraboard-property-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.32rem 0.55rem;
+    border: 1px solid rgba(126, 178, 255, 0.42);
+    border-radius: 6px;
+    background: linear-gradient(180deg, rgba(14, 24, 50, 0.9), rgba(7, 12, 27, 0.84));
+    color: #edf4ff;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.01em;
+    line-height: 1.05;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(4, 8, 18, 0.62);
+    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 
-.embedded-mode .bm-marker-html.euraboard-event {
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    background: rgba(255, 140, 0, 0.16);
+.embedded-mode .bm-marker-html.euraboard-property:hover {
+    filter: drop-shadow(0 14px 34px rgba(0, 0, 0, 0.34));
+}
+
+.embedded-mode .bm-marker-html.euraboard-property:hover .euraboard-property-chip {
+    border-color: rgba(151, 195, 255, 0.78);
+    background: linear-gradient(180deg, rgba(26, 48, 92, 0.94), rgba(10, 18, 38, 0.9));
+    transform: translateY(-1px);
+}
+
+.embedded-mode .bm-marker-html.euraboard-property .euraboard-property-price {
+    color: #7eddf2;
+    font-weight: 900;
+}
+
+.embedded-mode .bm-marker-html.euraboard-property-label-only .euraboard-property-chip {
+    border-color: rgba(255, 255, 255, 0.18);
+    background: rgba(8, 13, 29, 0.86);
+    color: #b8c6e3;
 }

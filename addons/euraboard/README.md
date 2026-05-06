@@ -2,6 +2,8 @@
 
 Ce module transforme BlueMap en **moteur de carte embarquable** pour **EuraBoard**.
 
+> Documentation opérationnelle à jour : [INTEGRATION.md](/Users/tristan_chass/Desktop/Dev/BlueMap/addons/euraboard/INTEGRATION.md)
+
 Le point important est le suivant :
 
 - **BlueMap** reste responsable du rendu 2D/3D, de la navigation et des interactions spatiales de base
