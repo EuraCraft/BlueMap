@@ -53,6 +53,14 @@ hide-settings-menu: true
 hide-info-menu: true
 allowed-views: ["perspective", "flat"]
 
+limited-hires-bounds: {
+  enabled: true
+  min-x: -1500
+  max-x: 1500
+  min-z: -1500
+  max-z: 1500
+}
+
 scripts: [
   "addons/euraboard/euraboard-bridge.js"
 ]
@@ -63,6 +71,8 @@ styles: [
 ```
 
 `load-player-markers: false` stops player polling and marker creation. `hide-players-menu: true` hides any player UI surface. The native webapp also disables `freeFlightView` when either option is active, so the player-style view cannot be reached through the toolbar, settings menu, or URL hash.
+
+`limited-hires-bounds` restricts high-resolution / 3D tile loading in the browser. Outside that rectangle, BlueMap keeps rendering the low-resolution layer only, so the panel remains intentionally blurred for viewers. This is a webapp display control, not access control for raw tile files.
 
 ## Addon Assets
 

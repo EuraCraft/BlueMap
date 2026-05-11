@@ -82,7 +82,8 @@ export class Map {
 			perspectiveView: false,
 			flatView: false,
 			freeFlightView: false,
-			views: ["perspective", "flat", "free"]
+			views: ["perspective", "flat", "free"],
+			limitedHiresBounds: null
 		});
 
 		this.raycaster = new Raycaster();
@@ -134,7 +135,7 @@ export class Map {
 					this.data.hires,
 					this.loadBlocker,
 					revalidatedUrls
-				), this.onTileLoad("hires"), this.onTileUnload("hires"), this.events);
+				), this.onTileLoad("hires"), this.onTileUnload("hires"), this.events, this.isHiresTileAllowed);
 				this.hiresTileManager.scene.matrixWorldAutoUpdate = false;
 
                 this.lowresTileManager = [];
@@ -253,6 +254,58 @@ export class Map {
 		const hiresViewX = Math.floor(hiresViewDistance / this.data.hires.tileSize.x);
 		const hiresViewZ = Math.floor(hiresViewDistance / this.data.hires.tileSize.z);
 		this.hiresTileManager.loadAroundTile(hiresX, hiresZ, hiresViewX, hiresViewZ);
+	}
+
+	/**
+	 * @param bounds {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number} | null}
+	 */
+	setLimitedHiresBounds(bounds) {
+		this.data.limitedHiresBounds = this.normalizeLimitedHiresBounds(bounds);
+		if (this.hiresTileManager) {
+			this.hiresTileManager.removeFarTiles();
+		}
+	}
+
+	/**
+	 * @param bounds {object | null}
+	 * @returns {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number} | null}
+	 */
+	normalizeLimitedHiresBounds(bounds) {
+		if (!bounds || bounds.enabled !== true) return null;
+
+		const minX = Number(bounds.minX);
+		const maxX = Number(bounds.maxX);
+		const minZ = Number(bounds.minZ);
+		const maxZ = Number(bounds.maxZ);
+		if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) return null;
+
+		return {
+			enabled: true,
+			minX: Math.min(minX, maxX),
+			maxX: Math.max(minX, maxX),
+			minZ: Math.min(minZ, maxZ),
+			maxZ: Math.max(minZ, maxZ),
+		};
+	}
+
+	/**
+	 * @param tileX {number}
+	 * @param tileZ {number}
+	 * @returns {boolean}
+	 */
+	isHiresTileAllowed = (tileX, tileZ) => {
+		const bounds = this.data.limitedHiresBounds;
+		if (!bounds) return true;
+
+		const tileMinX = tileX * this.data.hires.tileSize.x + this.data.hires.translate.x;
+		const tileMinZ = tileZ * this.data.hires.tileSize.z + this.data.hires.translate.z;
+		const tileMaxX = tileMinX + this.data.hires.tileSize.x;
+		const tileMaxZ = tileMinZ + this.data.hires.tileSize.z;
+
+		return tileMinX >= bounds.minX &&
+			tileMaxX <= bounds.maxX &&
+			tileMinZ >= bounds.minZ &&
+			tileMaxZ <= bounds.maxZ;
 	}
 
     /**

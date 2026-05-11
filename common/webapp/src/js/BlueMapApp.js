@@ -83,6 +83,7 @@ export class BlueMapApp {
          *      hideSettingsMenu: boolean,
          *      hideInfoMenu: boolean,
          *      allowedViews: string[],
+         *      limitedHiresBounds: {enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number} | null,
          *      maps: string[],
          *      scripts: string[],
          *      styles: string[]
@@ -338,6 +339,7 @@ export class BlueMapApp {
         if (settings.maps !== undefined){
             let loadingPromises = settings.maps.map(mapId => {
                 let map = new BlueMapMap(mapId, settings.mapDataRoot + "/" + mapId, settings.liveDataRoot + "/" + mapId, this.loadBlocker, this.mapViewer.events);
+                map.setLimitedHiresBounds(settings.limitedHiresBounds);
                 maps.push(map);
 
                 return map.loadSettings(this.mapViewer.revalidatedUrls)
@@ -389,6 +391,7 @@ export class BlueMapApp {
                 hideSettingsMenu: false,
                 hideInfoMenu: false,
                 allowedViews: [],
+                limitedHiresBounds: null,
                 maps: [
                     "world",
                     "world_the_end",

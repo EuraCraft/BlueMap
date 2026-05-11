@@ -163,12 +163,14 @@ public class WebFilesManager {
         private boolean hideSettingsMenu = false;
         private boolean hideInfoMenu = false;
         private List<String> allowedViews = List.of();
+        private Bounds limitedHiresBounds = new Bounds();
 
         private Set<String> maps = new HashSet<>();
         private Set<String> scripts = new HashSet<>();
         private Set<String> styles = new HashSet<>();
 
         public void setFrom(WebappConfig config) {
+            this.version = BlueMap.VERSION;
             this.useCookies = config.isUseCookies();
             this.defaultToFlatView = config.isDefaultToFlatView();
             this.startLocation = config.getStartLocation().orElse(null);
@@ -197,6 +199,7 @@ public class WebFilesManager {
             this.hideSettingsMenu = config.isHideSettingsMenu();
             this.hideInfoMenu = config.isHideInfoMenu();
             this.allowedViews = List.copyOf(config.getAllowedViews());
+            this.limitedHiresBounds = new Bounds(config.getLimitedHiresBounds());
 
             this.styles.clear();
             this.scripts.clear();
@@ -218,6 +221,26 @@ public class WebFilesManager {
             }
         }
 
+    }
+
+    private static class Bounds {
+        private boolean enabled = false;
+        private int minX = Integer.MIN_VALUE;
+        private int maxX = Integer.MAX_VALUE;
+        private int minZ = Integer.MIN_VALUE;
+        private int maxZ = Integer.MAX_VALUE;
+
+        Bounds() {}
+
+        Bounds(WebappConfig.Bounds bounds) {
+            if (bounds == null) return;
+
+            this.enabled = bounds.isEnabled();
+            this.minX = bounds.getMinX();
+            this.maxX = bounds.getMaxX();
+            this.minZ = bounds.getMinZ();
+            this.maxZ = bounds.getMaxZ();
+        }
     }
 
 }

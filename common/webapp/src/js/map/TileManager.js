@@ -37,8 +37,9 @@ export class TileManager {
      * @param onTileLoad {function(Tile)}
      * @param onTileUnload {function(Tile)}
      * @param events {EventTarget}
+     * @param tileFilter {function(number, number): boolean}
      */
-    constructor(tileLoader, onTileLoad = null, onTileUnload = null, events = null) {
+    constructor(tileLoader, onTileLoad = null, onTileUnload = null, events = null, tileFilter = null) {
         Object.defineProperty( this, 'isTileManager', { value: true } );
 
         this.sceneParent = new Scene();
@@ -47,6 +48,7 @@ export class TileManager {
 
         this.events = events;
         this.tileLoader = tileLoader;
+        this.tileFilter = tileFilter || (() => true);
 
         this.onTileLoad = onTileLoad || function(){};
         this.onTileUnload = onTileUnload || function(){};
@@ -115,7 +117,8 @@ export class TileManager {
                 tile.x + this.viewDistanceX < this.centerTile.x ||
                 tile.x - this.viewDistanceX > this.centerTile.x ||
                 tile.z + this.viewDistanceZ < this.centerTile.y ||
-                tile.z - this.viewDistanceZ > this.centerTile.y
+                tile.z - this.viewDistanceZ > this.centerTile.y ||
+                !this.tileFilter(tile.x, tile.z)
             ) {
                 tile.unload();
                 map.delete(hash);
@@ -182,6 +185,7 @@ export class TileManager {
 
         if (Math.abs(x - this.centerTile.x) > this.viewDistanceX) return false;
         if (Math.abs(z - this.centerTile.y) > this.viewDistanceZ) return false;
+        if (!this.tileFilter(x, z)) return false;
 
         let tileHash = hashTile(x, z);
 

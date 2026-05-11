@@ -75,12 +75,23 @@ public class WebappConfig {
     private boolean hideSettingsMenu = false;
     private boolean hideInfoMenu = false;
     private List<String> allowedViews = List.of();
+    private Bounds limitedHiresBounds = new Bounds();
 
     private Set<String> scripts = new HashSet<>();
     private Set<String> styles = new HashSet<>();
 
     public Optional<String> getStartLocation() {
         return Optional.ofNullable(startLocation);
+    }
+
+    @ConfigSerializable
+    @Getter
+    public static class Bounds {
+        private boolean enabled = false;
+        private int minX = Integer.MIN_VALUE;
+        private int maxX = Integer.MAX_VALUE;
+        private int minZ = Integer.MIN_VALUE;
+        private int maxZ = Integer.MAX_VALUE;
     }
 
 }
