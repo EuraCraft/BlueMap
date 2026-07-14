@@ -53,6 +53,9 @@ uniform float lod;
 uniform float lodScale;
 uniform vec3 voidColor;
 uniform bool chunkBorders;
+uniform bool limitedHiresBoundsEnabled;
+uniform vec4 limitedHiresBounds;
+uniform float limitedHiresLowresPixelSize;
 
 varying vec3 vPosition;
 varying vec3 vWorldPosition;
@@ -87,18 +90,31 @@ void main() {
 	//discard if hires tile is loaded at that position
 	if (distance < 1000.0 && texture(hiresTileMap.map, ((vWorldPosition.xz - hiresTileMap.translate) / hiresTileMap.scale - hiresTileMap.pos) / hiresTileMap.size + 0.5).r > 0.75) discard;
 	
-	vec4 color = texture(textureImage, posToColorUV(vPosition.xz));
+	vec2 texturePosition = vPosition.xz;
+	if (limitedHiresBoundsEnabled) {
+		bool outsideLimitedHiresBounds =
+			vWorldPosition.x < limitedHiresBounds.x ||
+			vWorldPosition.x > limitedHiresBounds.y ||
+			vWorldPosition.z < limitedHiresBounds.z ||
+			vWorldPosition.z > limitedHiresBounds.w;
+
+		if (outsideLimitedHiresBounds) {
+			texturePosition = floor(texturePosition / limitedHiresLowresPixelSize) * limitedHiresLowresPixelSize;
+		}
+	}
+
+	vec4 color = texture(textureImage, posToColorUV(texturePosition));
 	if (distance < 800.0 && color.a == 0.0) discard;
 	
 	// blend out lowres if too close
 	if (lod > 1.0 && vDistance < 10.0 * lodScale * lod) discard;
 
-	vec4 meta = texture(textureImage, posToMetaUV(vPosition.xz));
+	vec4 meta = texture(textureImage, posToMetaUV(texturePosition));
 	
 	float height = metaToHeight(meta);
 	
-	float heightX = metaToHeight(texture(textureImage, posToMetaUV(vPosition.xz + vec2(1.0, 0.0))));
-	float heightZ = metaToHeight(texture(textureImage, posToMetaUV(vPosition.xz + vec2(0.0, 1.0))));
+	float heightX = metaToHeight(texture(textureImage, posToMetaUV(texturePosition + vec2(1.0, 0.0))));
+	float heightZ = metaToHeight(texture(textureImage, posToMetaUV(texturePosition + vec2(0.0, 1.0))));
 	float heightDiff = ((height - heightX) + (height - heightZ)) / lodScale;
 	float shade = clamp(heightDiff * 0.06, -0.2, 0.04);
 	
@@ -115,7 +131,7 @@ void main() {
 			const float o = step / r * 0.1;
 			for (float vx = -r; vx <= r; vx++) {
 				for (float vz = -r; vz <= r; vz++) {
-					heightDiff = height - metaToHeight(texture(textureImage, posToMetaUV(vPosition.xz + vec2(vx * step, vz * step))));
+					heightDiff = height - metaToHeight(texture(textureImage, posToMetaUV(texturePosition + vec2(vx * step, vz * step))));
 					if (heightDiff < 0.0) {
 						ao -= o;            
 					}

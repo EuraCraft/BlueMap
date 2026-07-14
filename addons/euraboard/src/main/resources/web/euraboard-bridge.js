@@ -300,6 +300,7 @@
         const marker = markerFromInteraction(event.detail);
         const position = mapPosition(event.detail);
         const property = marker.markerId ? getPropertyForMarker(marker.markerId) : null;
+        const euraGangsTerritory = marker.markerId?.startsWith("euragangs-zone:");
         const resolved = typeof entityResolver === "function"
             ? entityResolver({ marker, position, property, raw: event.detail }) || {}
             : {};
@@ -312,9 +313,9 @@
             markerType: marker.markerType,
             markerLabel: marker.markerLabel,
             position,
-            entityType: resolved.entityType || property?.entityType || "property",
-            entityId: resolved.entityId || property?.entityId || property?.id || null,
-            payload: resolved.payload || property || null,
+            entityType: resolved.entityType || property?.entityType || (euraGangsTerritory ? "territory" : null),
+            entityId: resolved.entityId || property?.entityId || property?.id || (euraGangsTerritory ? marker.markerId : null),
+            payload: resolved.payload || property || (euraGangsTerritory ? { markerId: marker.markerId, label: marker.markerLabel } : null),
         });
     }
 

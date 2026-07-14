@@ -11,7 +11,7 @@ The embedded BlueMap UI should therefore stay minimal:
 - no public player list
 - no player follow view
 - compact map controls only
-- EuraBoard property markers rendered as business objects
+- native EuraGangs territory markers rendered as business objects
 - all map events forwarded to the parent dashboard
 - all dashboard commands accepted through the bridge
 
@@ -25,7 +25,8 @@ flowchart LR
   D --> E["euraboard-bridge.js"]
   E -->|"postMessage events"| A
   A -->|"postMessage commands"| E
-  E --> F["EuraBoard marker layers"]
+  E --> F["Native BlueMap marker sets"]
+  G["EuraGangs"] -->|"sync euragangs-territories"| F
 ```
 
 Production should not iframe `http://164.132.5.166:8100` directly from an HTTPS dashboard. Route BlueMap through EuraBoard or another HTTPS reverse proxy.
@@ -59,6 +60,7 @@ limited-hires-bounds: {
   max-x: 1500
   min-z: -1500
   max-z: 1500
+  lowres-pixel-size: 24
 }
 
 scripts: [
@@ -81,7 +83,7 @@ The addon web assets are:
 - `euraboard-bridge.js`: bridge between BlueMap and EuraBoard
 - `euraboard-map.css`: EuraBoard marker styling
 - `euraboard.config.json`: bridge configuration
-- `properties.json`: sample business marker data
+- `properties.json`: catalogue optionnel, vide par défaut ; aucune donnée de démonstration
 
 During deployment, these files must exist under the BlueMap webroot:
 
@@ -151,12 +153,12 @@ Emitted when the user clicks a marker or map object.
     "source": "bluemap",
     "action": "click",
     "mapId": "greenfield",
-    "markerId": "property_city_hall",
-    "markerType": "html",
-    "markerLabel": "City Hall",
+    "markerId": "euragangs-zone:Greenfield:zone_militaire",
+    "markerType": "shape",
+    "markerLabel": "Zone militaire",
     "position": { "x": 128, "y": 72, "z": -240 },
-    "entityType": "property",
-    "entityId": "city_hall",
+    "entityType": "territory",
+    "entityId": "euragangs-zone:Greenfield:zone_militaire",
     "payload": {}
   }
 }
@@ -188,9 +190,18 @@ Supported commands:
 
 The bridge trusts only messages from the iframe parent origin inferred from `document.referrer`. If BlueMap is opened standalone, local API calls through `window.EuraBoardBlueMapBridge` still work.
 
+## Marqueurs EuraGangs
+
+EuraGangs est l'unique producteur du marker set natif `euragangs-territories`.
+L'identifiant suit `euragangs-zone:<monde>:<zone>` et doit être identique à la valeur
+`board_gang_area.bluemap_marker_id`. Les formes viennent des régions WorldGuard, le
+propriétaire vient de GangsPlus et l'état contesté vient du CTF actif. Le bridge reconnaît
+ces identifiants comme des entités `territory` sans catalogue JSON intermédiaire.
+
 ## Property Data Format
 
-`properties.json` may be either an array or an object containing a `properties` array.
+`properties.json` reste pris en charge pour de futures propriétés réelles, mais le fichier
+livré contient un tableau vide. Il ne doit jamais servir de fallback aux territoires.
 
 ```json
 {

@@ -138,6 +138,7 @@ public class WebFilesManager {
         private String startLocation = null;
 
         private float resolutionDefault = 1;
+        private float maxDevicePixelRatio = 2;
 
         private int minZoomDistance = 5;
         private int maxZoomDistance = 100000;
@@ -175,6 +176,7 @@ public class WebFilesManager {
             this.defaultToFlatView = config.isDefaultToFlatView();
             this.startLocation = config.getStartLocation().orElse(null);
             this.resolutionDefault = config.getResolutionDefault();
+            this.maxDevicePixelRatio = config.getMaxDevicePixelRatio();
 
             this.minZoomDistance = config.getMinZoomDistance();
             this.maxZoomDistance = config.getMaxZoomDistance();
@@ -229,6 +231,7 @@ public class WebFilesManager {
         private int maxX = Integer.MAX_VALUE;
         private int minZ = Integer.MIN_VALUE;
         private int maxZ = Integer.MAX_VALUE;
+        private int lowresPixelSize = 24;
 
         Bounds() {}
 
@@ -240,6 +243,7 @@ public class WebFilesManager {
             this.maxX = bounds.getMaxX();
             this.minZ = bounds.getMinZ();
             this.maxZ = bounds.getMaxZ();
+            this.lowresPixelSize = bounds.getLowresPixelSize();
         }
     }
 
