@@ -5,6 +5,9 @@
     const INTERACTION_EVENT = "euraboard:map-interaction";
     const DEFAULT_CONFIG_URL = "addons/euraboard/euraboard.config.json";
     const HOST_COMMAND_EVENT = "euraboard:bluemap.command";
+    const PROPERTY_LAYER_ID = "euraboard-properties";
+    const LABEL_LAYER_ID = "euraboard-property-labels";
+    const PERSISTENT_LAYER_IDS = [PROPERTY_LAYER_ID, LABEL_LAYER_ID];
 
     let entityResolver = null;
     let loadedConfig = null;
@@ -13,6 +16,7 @@
     let bluemapApp = null;
     let propertyLayer = null;
     let labelLayer = null;
+    let guardedMarkerRoot = null;
     let expectedParentOrigin = null;
 
     try {
@@ -125,24 +129,77 @@
         return propertyIndex.get(markerId) || null;
     }
 
+    function installPersistentLayerGuard() {
+        const root = bluemapApp?.mapViewer?.markers;
+        if (!root || guardedMarkerRoot === root) return root;
+
+        const originalUpdate = root.updateMarkerSetsFromData.bind(root);
+        root.updateMarkerSetsFromData = (data, ignored = []) => {
+            const keep = Array.from(new Set([...ignored, ...PERSISTENT_LAYER_IDS]));
+            return originalUpdate(data, keep);
+        };
+        guardedMarkerRoot = root;
+        propertyLayer = null;
+        labelLayer = null;
+        return root;
+    }
+
     function ensureLayers() {
         const BlueMap = window.BlueMap;
-        if (!propertyLayer) {
-            propertyLayer = new BlueMap.MarkerSet("euraboard-properties", {
-                label: "Properties",
+        const root = installPersistentLayerGuard();
+        if (!root) return false;
+
+        if (!propertyLayer || root.markerSets.get(PROPERTY_LAYER_ID) !== propertyLayer) {
+            propertyLayer = new BlueMap.MarkerSet(PROPERTY_LAYER_ID, {
+                label: "Régions immobilières",
                 toggleable: true,
-                defaultHidden: false,
+                defaultHidden: true,
             });
-            bluemapApp.mapViewer.markers.add(propertyLayer);
+            root.add(propertyLayer);
         }
-        if (!labelLayer) {
-            labelLayer = new BlueMap.MarkerSet("euraboard-property-labels", {
-                label: "Property Labels",
+        if (!labelLayer || root.markerSets.get(LABEL_LAYER_ID) !== labelLayer) {
+            labelLayer = new BlueMap.MarkerSet(LABEL_LAYER_ID, {
+                label: "Libellés immobiliers",
                 toggleable: true,
-                defaultHidden: false,
+                defaultHidden: true,
             });
-            bluemapApp.mapViewer.markers.add(labelLayer);
+            root.add(labelLayer);
         }
+        return true;
+    }
+
+    function findMarkerSet(root, layerId) {
+        if (!root) return null;
+        if (root.data?.id === layerId) return root;
+        for (const child of root.markerSets?.values?.() || []) {
+            const match = findMarkerSet(child, layerId);
+            if (match) return match;
+        }
+        return null;
+    }
+
+    function setTransientLayerVisibility(layerId, visible) {
+        // Les écrans EuraBoard ont des couches différentes. Leur visibilité ne
+        // doit jamais contaminer un autre écran via le localStorage BlueMap.
+        try {
+            localStorage.removeItem("bluemap-markerset-" + encodeURIComponent(layerId) + "-visible");
+        } catch {
+            // Le stockage peut être bloqué par le navigateur ; la vue reste pilotable.
+        }
+        const markerSet = findMarkerSet(bluemapApp?.mapViewer?.markers, layerId);
+        if (!markerSet) return false;
+        markerSet.visible = Boolean(visible);
+        return true;
+    }
+
+    function setVisibleMarkers(layerId, markerIds) {
+        const markerSet = findMarkerSet(bluemapApp?.mapViewer?.markers, layerId);
+        if (!markerSet) return false;
+        const allowed = new Set(Array.isArray(markerIds) ? markerIds : []);
+        markerSet.markers?.forEach((marker, markerId) => {
+            marker.visible = allowed.has(markerId);
+        });
+        return true;
     }
 
     function createMarkerHtml(property) {
@@ -251,7 +308,7 @@
 
         const mapId = window.BlueMapEmbed?.getState?.().mapId || bluemapApp.mapViewer.map?.data?.id;
         const properties = propertiesByMap.get(mapId) || [];
-        ensureLayers();
+        if (!ensureLayers()) return;
         propertyLayer.clear();
         labelLayer.clear();
 
@@ -282,6 +339,7 @@
 
     function onMapChanged(event) {
         renderPropertiesForCurrentMap();
+        window.setTimeout(renderPropertiesForCurrentMap, 150);
         emit(MAP_EVENT, {
             source: "bluemap",
             mapId: event.detail.map?.id || null,
@@ -289,6 +347,9 @@
     }
 
     function onViewChanged(event) {
+        // La vue change de caméra mais pas de carte : conserver les MarkerSet
+        // évite de recréer des centaines de marqueurs pendant l'animation 2D.
+        ensureLayers();
         emit(VIEW_EVENT, {
             source: "bluemap",
             mapId: event.detail.map?.id || null,
@@ -333,7 +394,15 @@
                 window.BlueMapEmbed?.focusMarker?.(command.markerId);
                 break;
             case "setLayerVisibility":
-                window.BlueMapEmbed?.setLayerVisibility?.(command.layerId, command.visible);
+                ensureLayers();
+                setTransientLayerVisibility(command.layerId, command.visible);
+                break;
+            case "refreshLayers":
+                ensureLayers();
+                break;
+            case "setVisibleMarkers":
+                ensureLayers();
+                setVisibleMarkers(command.layerId, command.markerIds);
                 break;
             case "flyTo":
                 window.BlueMapEmbed?.flyTo?.(command.position, command.options || {});
@@ -349,7 +418,7 @@
     window.addEventListener(HOST_COMMAND_EVENT, onHostCommand);
 
     window.EuraBoardBlueMapBridge = {
-        version: 2,
+        version: 4,
         parentOrigin: expectedParentOrigin,
         setEntityResolver(resolver) {
             entityResolver = resolver;
@@ -365,7 +434,12 @@
             return window.BlueMapEmbed?.focusMarker?.(markerId) || false;
         },
         setLayerVisibility(layerId, visible) {
-            return window.BlueMapEmbed?.setLayerVisibility?.(layerId, visible) || false;
+            ensureLayers();
+            return setTransientLayerVisibility(layerId, visible);
+        },
+        setVisibleMarkers(layerId, markerIds) {
+            ensureLayers();
+            return setVisibleMarkers(layerId, markerIds);
         },
         flyTo(position, options) {
             window.BlueMapEmbed?.flyTo?.(position, options);
