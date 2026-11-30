@@ -1,5 +1,6 @@
 (function () {
     const READY_EVENT = "euraboard:bluemap.ready";
+    const PONG_EVENT = "euraboard:bluemap.pong";
     const MAP_EVENT = "euraboard:bluemap.map.changed";
     const VIEW_EVENT = "euraboard:bluemap.view.changed";
     const INTERACTION_EVENT = "euraboard:map-interaction";
@@ -380,6 +381,41 @@
         });
     }
 
+    function applyTheme(theme) {
+        const normalized = theme === "light" ? "light" : "dark";
+        document.documentElement.classList.remove("euraboard-theme-dark", "euraboard-theme-light");
+        document.documentElement.classList.add("euraboard-theme-" + normalized);
+        document.documentElement.classList.add("euraboard-embedded-hud");
+    }
+
+    function adjustZoom(factor) {
+        const controls = bluemapApp?.mapViewer?.controlsManager;
+        if (!controls || typeof controls.distance !== "number") return false;
+        const minDistance = 12;
+        const maxDistance = 4000;
+        controls.distance = Math.max(minDistance, Math.min(maxDistance, controls.distance * factor));
+        bluemapApp?.mapViewer?.updateFrame?.();
+        return true;
+    }
+
+    function resetCamera() {
+        if (typeof window.BlueMapEmbed?.resetCamera === "function") {
+            window.BlueMapEmbed.resetCamera();
+            return true;
+        }
+        const controls = bluemapApp?.mapViewer?.controlsManager;
+        if (controls && typeof controls.reset === "function") {
+            controls.reset();
+            return true;
+        }
+        if (controls && typeof controls.distance === "number") {
+            controls.distance = 420;
+            bluemapApp?.mapViewer?.updateFrame?.();
+            return true;
+        }
+        return false;
+    }
+
     function onHostCommand(event) {
         if (event instanceof MessageEvent && !isTrustedParentMessage(event)) return;
 
@@ -387,6 +423,25 @@
         if (!command || command.type !== HOST_COMMAND_EVENT) return;
 
         switch (command.command) {
+            case "ping":
+                emit(PONG_EVENT, {
+                    source: "bluemap",
+                    bridgeVersion: 5,
+                    mapId: window.BlueMapEmbed?.getState?.().mapId || bluemapApp?.mapViewer?.map?.data?.id || null,
+                });
+                break;
+            case "setTheme":
+                applyTheme(command.theme);
+                break;
+            case "zoomIn":
+                adjustZoom(0.72);
+                break;
+            case "zoomOut":
+                adjustZoom(1.38);
+                break;
+            case "resetCamera":
+                resetCamera();
+                break;
             case "setView":
                 window.BlueMapEmbed?.setView?.(command.view);
                 break;
@@ -418,7 +473,7 @@
     window.addEventListener(HOST_COMMAND_EVENT, onHostCommand);
 
     window.EuraBoardBlueMapBridge = {
-        version: 4,
+        version: 5,
         parentOrigin: expectedParentOrigin,
         setEntityResolver(resolver) {
             entityResolver = resolver;
@@ -426,6 +481,18 @@
         reload() {
             loadedConfig = null;
             return ensureConfig().then(() => renderPropertiesForCurrentMap());
+        },
+        setTheme(theme) {
+            applyTheme(theme);
+        },
+        zoomIn() {
+            return adjustZoom(0.72);
+        },
+        zoomOut() {
+            return adjustZoom(1.38);
+        },
+        resetCamera() {
+            return resetCamera();
         },
         setView(view) {
             window.BlueMapEmbed?.setView?.(view);
