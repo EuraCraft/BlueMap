@@ -8,7 +8,10 @@
     const HOST_COMMAND_EVENT = "euraboard:bluemap.command";
     const PROPERTY_LAYER_ID = "euraboard-properties";
     const LABEL_LAYER_ID = "euraboard-property-labels";
-    const PERSISTENT_LAYER_IDS = [PROPERTY_LAYER_ID, LABEL_LAYER_ID];
+    const TERRITORY_LAYER_ID = "euragangs-territories";
+    const TERRITORY_LABEL_LAYER_ID = "euraboard-territory-labels";
+    const BEACON_SUFFIX = "__beacon";
+    const PERSISTENT_LAYER_IDS = [PROPERTY_LAYER_ID, LABEL_LAYER_ID, TERRITORY_LABEL_LAYER_ID];
 
     let entityResolver = null;
     let loadedConfig = null;
@@ -17,8 +20,17 @@
     let bluemapApp = null;
     let propertyLayer = null;
     let labelLayer = null;
+    let territoryLabelLayer = null;
     let guardedMarkerRoot = null;
     let expectedParentOrigin = null;
+
+    let territoryMetadataMap = new Map();
+    let territoryMetadataLowerMap = new Map();
+    let selectedTerritoryMarkerId = null;
+    let hoveredTerritoryMarkerId = null;
+    let visibleTerritoryMarkerIds = null;
+    let territoryBeaconsDesiredVisible = null;
+    let lastBeaconClick = { markerId: null, at: 0 };
 
     try {
         expectedParentOrigin = document.referrer ? new URL(document.referrer).origin : null;
@@ -39,6 +51,49 @@
     function isTrustedParentMessage(event) {
         if (!window.parent || event.source !== window.parent) return false;
         return !expectedParentOrigin || event.origin === expectedParentOrigin;
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function parseHexColor(hex, alpha) {
+        const clean = typeof hex === "string" ? hex.trim().replace(/^#/, "") : "";
+        if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+            return { r: 148, g: 163, b: 184, a: alpha };
+        }
+        const bigint = parseInt(clean, 16);
+        return {
+            r: (bigint >> 16) & 255,
+            g: (bigint >> 8) & 255,
+            b: bigint & 255,
+            a: alpha,
+        };
+    }
+
+    function formatFallbackTerritoryName(markerId, fallbackLabel) {
+        if (fallbackLabel && typeof fallbackLabel === "string" && fallbackLabel.trim()) {
+            return fallbackLabel
+                .trim()
+                .replace(/^(zone\s+)?strat[eé]gique\s*[·:–-]\s*/i, "")
+                .replace(/^zone[_\s-]+/i, "")
+                .replace(/[_-]+/g, " ");
+        }
+        const tail = String(markerId || "").split(":").pop() || String(markerId || "");
+        return tail
+            .replace(/^zone[_\s-]+/i, "")
+            .replace(/[_-]+/g, " ")
+            .replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function normalizeTerritoryMarkerId(rawId) {
+        if (!rawId || typeof rawId !== "string") return null;
+        return rawId.endsWith(BEACON_SUFFIX) ? rawId.slice(0, -BEACON_SUFFIX.length) : rawId;
     }
 
     async function loadJson(url) {
@@ -137,11 +192,14 @@
         const originalUpdate = root.updateMarkerSetsFromData.bind(root);
         root.updateMarkerSetsFromData = (data, ignored = []) => {
             const keep = Array.from(new Set([...ignored, ...PERSISTENT_LAYER_IDS]));
-            return originalUpdate(data, keep);
+            const result = originalUpdate(data, keep);
+            window.setTimeout(() => syncTerritoryOverlay(), 0);
+            return result;
         };
         guardedMarkerRoot = root;
         propertyLayer = null;
         labelLayer = null;
+        territoryLabelLayer = null;
         return root;
     }
 
@@ -166,6 +224,17 @@
             });
             root.add(labelLayer);
         }
+        if (!territoryLabelLayer || root.markerSets.get(TERRITORY_LABEL_LAYER_ID) !== territoryLabelLayer) {
+            territoryLabelLayer = new BlueMap.MarkerSet(TERRITORY_LABEL_LAYER_ID, {
+                label: "Balises territoires",
+                toggleable: true,
+                defaultHidden: true,
+            });
+            if (territoryBeaconsDesiredVisible !== null) {
+                territoryLabelLayer.visible = Boolean(territoryBeaconsDesiredVisible);
+            }
+            root.add(territoryLabelLayer);
+        }
         return true;
     }
 
@@ -179,6 +248,225 @@
         return null;
     }
 
+    function resolveTerritoryMetadata(markerId, fallbackLabel) {
+        const normalized = normalizeTerritoryMarkerId(markerId) || markerId;
+        const meta =
+            territoryMetadataMap.get(normalized) ||
+            territoryMetadataLowerMap.get(String(normalized || "").toLowerCase()) ||
+            null;
+        return {
+            markerId: normalized,
+            displayName: meta?.displayName || formatFallbackTerritoryName(normalized, fallbackLabel),
+            gangName: meta?.gangName || null,
+            gangColor: meta?.gangColor || null,
+            status: meta?.status || "neutral",
+        };
+    }
+
+    function isMarkerSelected(markerId) {
+        if (!selectedTerritoryMarkerId || !markerId) return false;
+        return selectedTerritoryMarkerId.toLowerCase() === markerId.toLowerCase();
+    }
+
+    function isMarkerHovered(markerId) {
+        if (!hoveredTerritoryMarkerId || !markerId) return false;
+        return hoveredTerritoryMarkerId.toLowerCase() === markerId.toLowerCase();
+    }
+
+    function styleTerritoryShape(markerId, shapeMarker) {
+        if (!shapeMarker) return;
+        const meta = resolveTerritoryMetadata(markerId, shapeMarker.data?.label);
+        const selected = isMarkerSelected(markerId);
+        const hovered = isMarkerHovered(markerId);
+
+        let fillHex = "#94a3b8";
+        let borderHex = "#cbd5e1";
+        let fillAlpha = selected ? 0.36 : hovered ? 0.28 : 0.18;
+        let borderAlpha = selected ? 1.0 : hovered ? 0.95 : 0.78;
+        let lineWidth = selected ? 5 : hovered ? 4 : 2.5;
+
+        if (meta.status === "contested") {
+            fillHex = "#f43f5e";
+            borderHex = "#fb7185";
+            fillAlpha = selected ? 0.44 : hovered ? 0.36 : 0.28;
+            borderAlpha = 1.0;
+            lineWidth = selected ? 5.5 : hovered ? 4.5 : 3.2;
+        } else if (meta.gangColor) {
+            fillHex = meta.gangColor;
+            borderHex = selected ? "#ffffff" : meta.gangColor;
+            fillAlpha = selected ? 0.42 : hovered ? 0.34 : 0.24;
+            borderAlpha = selected ? 1.0 : hovered ? 0.96 : 0.9;
+            lineWidth = selected ? 5 : hovered ? 4 : 2.8;
+        }
+
+        const fillRgba = parseHexColor(fillHex, fillAlpha);
+        const borderRgba = parseHexColor(borderHex, borderAlpha);
+
+        if (shapeMarker.fill?.color?.setRGB) {
+            shapeMarker.fill.color.setRGB(fillRgba.r / 255, fillRgba.g / 255, fillRgba.b / 255);
+            shapeMarker.fill.opacity = fillRgba.a;
+        }
+        if (shapeMarker.border?.color?.setRGB) {
+            shapeMarker.border.color.setRGB(borderRgba.r / 255, borderRgba.g / 255, borderRgba.b / 255);
+            shapeMarker.border.opacity = borderRgba.a;
+            shapeMarker.border.linewidth = lineWidth;
+        }
+
+        // Prevent native BlueMap popup from obstructing EuraBoard's SelectedTerritoryCard
+        shapeMarker.onClick = () => false;
+    }
+
+    function createTerritoryBeaconHtml(markerId, meta, selected) {
+        const statusClass =
+            meta.status === "contested"
+                ? "is-contested"
+                : meta.gangName
+                    ? "is-controlled"
+                    : "is-neutral";
+        const selectedClass = selected ? " is-selected" : "";
+        const dotColor =
+            meta.status === "contested"
+                ? "#f43f5e"
+                : meta.gangColor || "#94a3b8";
+        const warTag = meta.status === "contested"
+            ? `<span class="euraboard-territory-war" aria-label="En guerre">⚔</span>`
+            : "";
+        const ownerSub = meta.gangName
+            ? `<span class="euraboard-territory-gang">${escapeHtml(meta.gangName)}</span>`
+            : "";
+
+        return `
+            <button
+                type="button"
+                class="euraboard-territory-beacon ${statusClass}${selectedClass}"
+                data-territory-marker-id="${escapeHtml(markerId)}"
+                style="--territory-accent:${escapeHtml(dotColor)};"
+                title="${escapeHtml(meta.displayName)}${meta.gangName ? " · " + escapeHtml(meta.gangName) : ""}"
+            >
+                <span class="euraboard-territory-dot" style="background:${escapeHtml(dotColor)};"></span>
+                <span class="euraboard-territory-text">
+                    <span class="euraboard-territory-name">${escapeHtml(meta.displayName)}</span>
+                    ${ownerSub}
+                </span>
+                ${warTag}
+            </button>
+        `;
+    }
+
+    function emitTerritorySelection(markerId, position, label) {
+        const normalized = normalizeTerritoryMarkerId(markerId);
+        if (!normalized) return;
+
+        selectedTerritoryMarkerId = normalized;
+        syncTerritoryOverlay();
+
+        const meta = resolveTerritoryMetadata(normalized, label);
+        emit(INTERACTION_EVENT, {
+            source: "bluemap",
+            action: "click",
+            mapId: window.BlueMapEmbed?.getState?.().mapId || bluemapApp?.mapViewer?.map?.data?.id || null,
+            markerId: normalized,
+            markerType: "territory",
+            markerLabel: meta.displayName,
+            position: position || null,
+            entityType: "territory",
+            entityId: normalized,
+            payload: {
+                markerId: normalized,
+                label: meta.displayName,
+                gangName: meta.gangName,
+                status: meta.status,
+            },
+        });
+    }
+
+    function syncTerritoryOverlay() {
+        if (!bluemapApp || !ensureLayers()) return false;
+        const territorySet = findMarkerSet(bluemapApp.mapViewer?.markers, TERRITORY_LAYER_ID);
+        if (!territorySet || !territorySet.markers || territorySet.markers.size === 0) return false;
+
+        const BlueMap = window.BlueMap;
+        const allowedLower = Array.isArray(visibleTerritoryMarkerIds)
+            ? new Set(visibleTerritoryMarkerIds.map(id => String(id).toLowerCase()))
+            : null;
+
+        const activeBeaconIds = new Set();
+
+        territorySet.markers.forEach((shapeMarker, markerId) => {
+            const isVisible = allowedLower ? allowedLower.has(String(markerId).toLowerCase()) : true;
+            shapeMarker.visible = isVisible;
+            styleTerritoryShape(markerId, shapeMarker);
+
+            const pos = shapeMarker.position || shapeMarker._markerData?.position;
+            if (!pos) return;
+
+            const beaconId = markerId + BEACON_SUFFIX;
+            activeBeaconIds.add(beaconId);
+
+            const meta = resolveTerritoryMetadata(markerId, shapeMarker.data?.label);
+            const selected = isMarkerSelected(markerId);
+            const html = createTerritoryBeaconHtml(markerId, meta, selected);
+
+            let beacon = territoryLabelLayer.markers?.get?.(beaconId);
+            if (!beacon) {
+                beacon = new BlueMap.HtmlMarker(beaconId);
+                territoryLabelLayer.add(beacon);
+            }
+
+            beacon.updateFromData({
+                position: { x: pos.x, y: (pos.y ?? 64) + 3, z: pos.z },
+                label: meta.displayName,
+                listed: false,
+                sorting: selected ? 100 : meta.status === "contested" ? 50 : 10,
+                html,
+                classes: ["euraboard-territory-marker", selected ? "euraboard-territory-marker-selected" : ""].filter(Boolean),
+                minDistance: 0,
+                maxDistance: 4000,
+            });
+            beacon.visible = isVisible;
+
+            const el = beacon.element;
+            if (el) {
+                el.dataset.territoryMarkerId = markerId;
+                if (!el.dataset.ebBound) {
+                    el.dataset.ebBound = "1";
+                    el.addEventListener("click", (evt) => {
+                        evt.stopPropagation();
+                        const targetId = el.dataset.territoryMarkerId;
+                        if (!targetId) return;
+                        lastBeaconClick = { markerId: targetId, at: Date.now() };
+                        emitTerritorySelection(targetId, { x: pos.x, y: pos.y, z: pos.z }, meta.displayName);
+                    });
+                    el.addEventListener("mouseenter", () => {
+                        const targetId = el.dataset.territoryMarkerId;
+                        if (!targetId || hoveredTerritoryMarkerId === targetId) return;
+                        hoveredTerritoryMarkerId = targetId;
+                        styleTerritoryShape(targetId, shapeMarker);
+                        bluemapApp?.mapViewer?.updateFrame?.();
+                    });
+                    el.addEventListener("mouseleave", () => {
+                        if (!hoveredTerritoryMarkerId) return;
+                        hoveredTerritoryMarkerId = null;
+                        styleTerritoryShape(markerId, shapeMarker);
+                        bluemapApp?.mapViewer?.updateFrame?.();
+                    });
+                }
+            }
+        });
+
+        // Remove stale beacons if any territory disappeared
+        if (territoryLabelLayer.markers) {
+            for (const existingId of Array.from(territoryLabelLayer.markers.keys())) {
+                if (!activeBeaconIds.has(existingId)) {
+                    territoryLabelLayer.remove(existingId);
+                }
+            }
+        }
+
+        bluemapApp?.mapViewer?.updateFrame?.();
+        return true;
+    }
+
     function setTransientLayerVisibility(layerId, visible) {
         // Les écrans EuraBoard ont des couches différentes. Leur visibilité ne
         // doit jamais contaminer un autre écran via le localStorage BlueMap.
@@ -187,20 +475,63 @@
         } catch {
             // Le stockage peut être bloqué par le navigateur ; la vue reste pilotable.
         }
+        if (layerId === TERRITORY_LABEL_LAYER_ID) {
+            territoryBeaconsDesiredVisible = Boolean(visible);
+        }
         const markerSet = findMarkerSet(bluemapApp?.mapViewer?.markers, layerId);
         if (!markerSet) return false;
         markerSet.visible = Boolean(visible);
+        bluemapApp?.mapViewer?.updateFrame?.();
         return true;
     }
 
     function setVisibleMarkers(layerId, markerIds) {
+        if (layerId === TERRITORY_LAYER_ID) {
+            visibleTerritoryMarkerIds = Array.isArray(markerIds) ? markerIds : null;
+            return syncTerritoryOverlay();
+        }
         const markerSet = findMarkerSet(bluemapApp?.mapViewer?.markers, layerId);
         if (!markerSet) return false;
         const allowed = new Set(Array.isArray(markerIds) ? markerIds : []);
         markerSet.markers?.forEach((marker, markerId) => {
             marker.visible = allowed.has(markerId);
         });
+        bluemapApp?.mapViewer?.updateFrame?.();
         return true;
+    }
+
+    function focusMarkerSmart(markerId) {
+        if (!markerId) return false;
+        const normalized = normalizeTerritoryMarkerId(markerId) || markerId;
+        const isTerritory = normalized.toLowerCase().startsWith("euragangs-zone:");
+
+        if (isTerritory) {
+            selectedTerritoryMarkerId = normalized;
+            syncTerritoryOverlay();
+
+            const territorySet = findMarkerSet(bluemapApp?.mapViewer?.markers, TERRITORY_LAYER_ID);
+            if (territorySet?.markers) {
+                let actualKey = normalized;
+                if (!territorySet.markers.has(actualKey)) {
+                    const lower = normalized.toLowerCase();
+                    for (const key of territorySet.markers.keys()) {
+                        if (key.toLowerCase() === lower) {
+                            actualKey = key;
+                            break;
+                        }
+                    }
+                }
+                const focused = window.BlueMapEmbed?.focusMarker?.(actualKey);
+                if (focused) return true;
+                const marker = territorySet.markers.get(actualKey);
+                if (marker?.position) {
+                    window.BlueMapEmbed?.flyTo?.(marker.position, { distance: 170 });
+                    return true;
+                }
+            }
+        }
+
+        return Boolean(window.BlueMapEmbed?.focusMarker?.(normalized));
     }
 
     function createMarkerHtml(property) {
@@ -214,14 +545,7 @@
     }
 
     function propertyColor(property, alpha) {
-        const hex = property.color || "#246fff";
-        const bigint = parseInt(hex.replace("#", ""), 16);
-        return {
-            r: (bigint >> 16) & 255,
-            g: (bigint >> 8) & 255,
-            b: bigint & 255,
-            a: alpha,
-        };
+        return parseHexColor(property.color || "#246fff", alpha);
     }
 
     function buildGeometryMarker(property) {
@@ -322,6 +646,8 @@
                 if (labelMarker) labelLayer.add(labelMarker);
             }
         }
+
+        syncTerritoryOverlay();
     }
 
     function onReady(event) {
@@ -329,8 +655,11 @@
         ensureConfig()
             .then(() => {
                 renderPropertiesForCurrentMap();
+                window.setTimeout(syncTerritoryOverlay, 350);
+                window.setTimeout(syncTerritoryOverlay, 1200);
                 emit(READY_EVENT, {
                     source: "bluemap",
+                    bridgeVersion: 6,
                     mapId: event.detail.map?.id || null,
                     apiVersion: event.detail.api?.version || null,
                 });
@@ -340,7 +669,10 @@
 
     function onMapChanged(event) {
         renderPropertiesForCurrentMap();
-        window.setTimeout(renderPropertiesForCurrentMap, 150);
+        window.setTimeout(() => {
+            renderPropertiesForCurrentMap();
+            syncTerritoryOverlay();
+        }, 200);
         emit(MAP_EVENT, {
             source: "bluemap",
             mapId: event.detail.map?.id || null,
@@ -361,8 +693,22 @@
     function onMapInteraction(event) {
         const marker = markerFromInteraction(event.detail);
         const position = mapPosition(event.detail);
+        const normalizedId = normalizeTerritoryMarkerId(marker.markerId);
         const property = marker.markerId ? getPropertyForMarker(marker.markerId) : null;
-        const euraGangsTerritory = marker.markerId?.startsWith("euragangs-zone:");
+        const euraGangsTerritory = normalizedId?.toLowerCase().startsWith("euragangs-zone:");
+
+        if (euraGangsTerritory) {
+            if (
+                lastBeaconClick.markerId &&
+                lastBeaconClick.markerId.toLowerCase() === normalizedId.toLowerCase() &&
+                Date.now() - lastBeaconClick.at < 250
+            ) {
+                return;
+            }
+            emitTerritorySelection(normalizedId, position, marker.markerLabel);
+            return;
+        }
+
         const resolved = typeof entityResolver === "function"
             ? entityResolver({ marker, position, property, raw: event.detail }) || {}
             : {};
@@ -375,9 +721,9 @@
             markerType: marker.markerType,
             markerLabel: marker.markerLabel,
             position,
-            entityType: resolved.entityType || property?.entityType || (euraGangsTerritory ? "territory" : null),
-            entityId: resolved.entityId || property?.entityId || property?.id || (euraGangsTerritory ? marker.markerId : null),
-            payload: resolved.payload || property || (euraGangsTerritory ? { markerId: marker.markerId, label: marker.markerLabel } : null),
+            entityType: resolved.entityType || property?.entityType || null,
+            entityId: resolved.entityId || property?.entityId || property?.id || null,
+            payload: resolved.payload || property || null,
         });
     }
 
@@ -385,7 +731,9 @@
         const normalized = theme === "light" ? "light" : "dark";
         document.documentElement.classList.remove("euraboard-theme-dark", "euraboard-theme-light");
         document.documentElement.classList.add("euraboard-theme-" + normalized);
-        document.documentElement.classList.add("euraboard-embedded-hud");
+        if (window.parent && window.parent !== window) {
+            document.documentElement.classList.add("euraboard-embedded-hud");
+        }
     }
 
     function adjustZoom(factor) {
@@ -416,6 +764,25 @@
         return false;
     }
 
+    function applyTerritoryMetadata(entries) {
+        territoryMetadataMap = new Map();
+        territoryMetadataLowerMap = new Map();
+        if (Array.isArray(entries)) {
+            for (const entry of entries) {
+                if (!entry || !entry.markerId) continue;
+                territoryMetadataMap.set(entry.markerId, entry);
+                territoryMetadataLowerMap.set(String(entry.markerId).toLowerCase(), entry);
+            }
+        }
+        syncTerritoryOverlay();
+    }
+
+    function clearSelection() {
+        selectedTerritoryMarkerId = null;
+        hoveredTerritoryMarkerId = null;
+        syncTerritoryOverlay();
+    }
+
     function onHostCommand(event) {
         if (event instanceof MessageEvent && !isTrustedParentMessage(event)) return;
 
@@ -424,9 +791,13 @@
 
         switch (command.command) {
             case "ping":
+                if (window.parent && window.parent !== window) {
+                    document.documentElement.classList.add("euraboard-embedded-hud");
+                }
                 emit(PONG_EVENT, {
                     source: "bluemap",
-                    bridgeVersion: 5,
+                    bridgeVersion: 6,
+                    capabilities: ["regions", "beacons", "metadata", "selection", "theme", "zoom"],
                     mapId: window.BlueMapEmbed?.getState?.().mapId || bluemapApp?.mapViewer?.map?.data?.id || null,
                 });
                 break;
@@ -446,7 +817,14 @@
                 window.BlueMapEmbed?.setView?.(command.view);
                 break;
             case "focusMarker":
-                window.BlueMapEmbed?.focusMarker?.(command.markerId);
+            case "selectTerritory":
+                focusMarkerSmart(command.markerId);
+                break;
+            case "clearSelection":
+                clearSelection();
+                break;
+            case "setTerritoryMetadata":
+                applyTerritoryMetadata(command.territories);
                 break;
             case "setLayerVisibility":
                 ensureLayers();
@@ -454,6 +832,7 @@
                 break;
             case "refreshLayers":
                 ensureLayers();
+                syncTerritoryOverlay();
                 break;
             case "setVisibleMarkers":
                 ensureLayers();
@@ -473,7 +852,7 @@
     window.addEventListener(HOST_COMMAND_EVENT, onHostCommand);
 
     window.EuraBoardBlueMapBridge = {
-        version: 5,
+        version: 6,
         parentOrigin: expectedParentOrigin,
         setEntityResolver(resolver) {
             entityResolver = resolver;
@@ -498,7 +877,13 @@
             window.BlueMapEmbed?.setView?.(view);
         },
         focusMarker(markerId) {
-            return window.BlueMapEmbed?.focusMarker?.(markerId) || false;
+            return focusMarkerSmart(markerId);
+        },
+        clearSelection() {
+            clearSelection();
+        },
+        setTerritoryMetadata(territories) {
+            applyTerritoryMetadata(territories);
         },
         setLayerVisibility(layerId, visible) {
             ensureLayers();
