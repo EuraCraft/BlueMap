@@ -41,6 +41,8 @@ uniform float animationFrameIndex;
 uniform float animationInterpolationFrameIndex;
 uniform float animationInterpolation;
 uniform bool chunkBorders;
+uniform bool limitedHiresBoundsEnabled;
+uniform vec4 limitedHiresBounds;
 
 varying vec3 vPosition;
 varying vec3 vWorldPosition;
@@ -53,6 +55,15 @@ varying float vBlocklight;
 //varying float vDistance;
 
 void main() {
+
+	if (limitedHiresBoundsEnabled) {
+		if (
+			vWorldPosition.x < limitedHiresBounds.x ||
+			vWorldPosition.x > limitedHiresBounds.y ||
+			vWorldPosition.z < limitedHiresBounds.z ||
+			vWorldPosition.z > limitedHiresBounds.w
+		) discard;
+	}
 
 	vec4 color = texture(textureImage, vec2(vUv.x, animationFrameHeight * (vUv.y + animationFrameIndex)));
 	if (animationInterpolation > 0.0) {

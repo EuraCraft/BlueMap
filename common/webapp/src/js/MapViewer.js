@@ -22,7 +22,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-import {Color, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer} from "three";
+import {Color, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, Vector4, WebGLRenderer} from "three";
 import {Map} from "./map/Map";
 import {SkyboxScene} from "./skybox/SkyboxScene";
 import {ControlsManager} from "./controls/ControlsManager";
@@ -71,9 +71,13 @@ export class MapViewer {
 						translate: new Vector2(),
 						pos: new Vector2(),
 					}
-				}
+				},
+				limitedHiresBoundsEnabled: { value: false },
+				limitedHiresBounds: { value: new Vector4(0, 0, 0, 0) },
+				limitedHiresLowresPixelSize: { value: 16 },
 			},
 			superSampling: 1,
+			maxDevicePixelRatio: 2,
 			loadedCenter: new Vector2(0, 0),
 			loadedHiresViewDistance: 200,
 			loadedLowresViewDistance: 2000,
@@ -165,7 +169,7 @@ export class MapViewer {
 	 */
 	handleContainerResize = () => {
 		this.renderer.setSize(this.rootElement.clientWidth, this.rootElement.clientHeight);
-		this.renderer.setPixelRatio(window.devicePixelRatio * this.superSampling);
+		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.data.maxDevicePixelRatio) * this.superSampling);
 
 		this.css2dRenderer.setSize(this.rootElement.clientWidth, this.rootElement.clientHeight);
 
@@ -424,6 +428,7 @@ export class MapViewer {
 					this.data.uniforms.hiresTileMap.value.map = map.hiresTileManager.tileMap.texture;
 					this.data.uniforms.hiresTileMap.value.scale.set(map.data.hires.tileSize.x, map.data.hires.tileSize.z);
 					this.data.uniforms.hiresTileMap.value.translate.set(map.data.hires.translate.x, map.data.hires.translate.z);
+					this.updateLimitedHiresBoundsUniforms(map);
 
 					setTimeout(this.updateLoadedMapArea);
 
@@ -460,11 +465,21 @@ export class MapViewer {
 
 	updateLoadedMapArea = () => {
 		if (!this.map) return;
+		this.updateLimitedHiresBoundsUniforms(this.map);
 		if (this.controlsManager.distance < 1000) {
 			this.map.loadMapArea(this.data.loadedCenter.x, this.data.loadedCenter.y, this.data.loadedHiresViewDistance, this.data.loadedLowresViewDistance);
 		} else {
 			this.map.loadMapArea(this.data.loadedCenter.x, this.data.loadedCenter.y, 0, this.data.loadedLowresViewDistance);
 		}
+	}
+
+	updateLimitedHiresBoundsUniforms(map) {
+		const bounds = map?.data?.limitedHiresBounds || null;
+		this.data.uniforms.limitedHiresBoundsEnabled.value = !!bounds;
+		if (!bounds) return;
+
+		this.data.uniforms.limitedHiresBounds.value.set(bounds.minX, bounds.maxX, bounds.minZ, bounds.maxZ);
+		this.data.uniforms.limitedHiresLowresPixelSize.value = bounds.lowresPixelSize || 24;
 	}
 
 	clearTileCache() {
@@ -489,6 +504,16 @@ export class MapViewer {
 	 */
 	set superSampling(value) {
 		this.data.superSampling = value;
+		this.handleContainerResize();
+	}
+
+	get maxDevicePixelRatio() {
+		return this.data.maxDevicePixelRatio;
+	}
+
+	set maxDevicePixelRatio(value) {
+		let ratio = Number(value);
+		this.data.maxDevicePixelRatio = Number.isFinite(ratio) ? Math.max(0.5, ratio) : 2;
 		this.handleContainerResize();
 	}
 

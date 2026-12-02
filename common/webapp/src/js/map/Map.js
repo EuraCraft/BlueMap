@@ -257,7 +257,7 @@ export class Map {
 	}
 
 	/**
-	 * @param bounds {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number} | null}
+	 * @param bounds {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number, lowresPixelSize: number} | null}
 	 */
 	setLimitedHiresBounds(bounds) {
 		this.data.limitedHiresBounds = this.normalizeLimitedHiresBounds(bounds);
@@ -268,7 +268,7 @@ export class Map {
 
 	/**
 	 * @param bounds {object | null}
-	 * @returns {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number} | null}
+	 * @returns {{enabled: boolean, minX: number, maxX: number, minZ: number, maxZ: number, lowresPixelSize: number} | null}
 	 */
 	normalizeLimitedHiresBounds(bounds) {
 		if (!bounds || bounds.enabled !== true) return null;
@@ -277,6 +277,7 @@ export class Map {
 		const maxX = Number(bounds.maxX);
 		const minZ = Number(bounds.minZ);
 		const maxZ = Number(bounds.maxZ);
+		const lowresPixelSize = Number(bounds.lowresPixelSize);
 		if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) return null;
 
 		return {
@@ -285,6 +286,7 @@ export class Map {
 			maxX: Math.max(minX, maxX),
 			minZ: Math.min(minZ, maxZ),
 			maxZ: Math.max(minZ, maxZ),
+			lowresPixelSize: Number.isFinite(lowresPixelSize) ? Math.max(1, lowresPixelSize) : 24,
 		};
 	}
 

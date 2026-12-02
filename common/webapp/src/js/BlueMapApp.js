@@ -71,6 +71,7 @@ export class BlueMapApp {
          *      lowresSliderDefault: number,
          *      lowresSliderMin: number,
          *      startLocation: string,
+         *      maxDevicePixelRatio: number,
          *      mapDataRoot: string,
          *      liveDataRoot: string,
          *      embeddedMode: boolean,
@@ -158,6 +159,7 @@ export class BlueMapApp {
         // load settings
         await this.getSettings();
         this.applySettingsToUi();
+        this.mapViewer.maxDevicePixelRatio = this.settings.maxDevicePixelRatio;
         this.configurePopupMarker();
         this.mapControls.minDistance = this.settings.minZoomDistance;
         this.mapControls.maxDistance = this.settings.maxZoomDistance;
@@ -371,6 +373,7 @@ export class BlueMapApp {
                 useCookies: false,
                 defaultToFlatView: false,
                 resolutionDefault: 1.0,
+                maxDevicePixelRatio: 2,
                 minZoomDistance: 5,
                 maxZoomDistance: 100000,
                 hiresSliderMax: 500,
