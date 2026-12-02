@@ -164,8 +164,18 @@
     }
 
     function mapPosition(detail) {
-        const hit = detail?.hit;
-        const point = hit?.pointOnLine || hit?.point || null;
+        const hit = detail?.hit || detail?.hiresHit || detail?.lowresHits?.[0] || detail?.intersections?.[0] || null;
+        let point = hit?.pointOnLine || hit?.point || null;
+        if (!point && detail?.ray?.origin && detail?.ray?.direction && Math.abs(detail.ray.direction.y) > 1e-5) {
+            const t = (64 - detail.ray.origin.y) / detail.ray.direction.y;
+            if (t > 0) {
+                point = {
+                    x: detail.ray.origin.x + detail.ray.direction.x * t,
+                    y: 64,
+                    z: detail.ray.origin.z + detail.ray.direction.z * t,
+                };
+            }
+        }
         if (!point && detail?.object?.position) {
             return {
                 x: detail.object.position.x,
@@ -652,6 +662,10 @@
 
     function onReady(event) {
         bluemapApp = event.detail.app;
+        if (bluemapApp?.events && !bluemapApp.events.__ebInteractionBound) {
+            bluemapApp.events.__ebInteractionBound = true;
+            bluemapApp.events.addEventListener("bluemapMapInteraction", onMapInteraction);
+        }
         ensureConfig()
             .then(() => {
                 renderPropertiesForCurrentMap();
@@ -690,11 +704,58 @@
         });
     }
 
+    function pointInPolygon(x, z, polygon) {
+        if (!Array.isArray(polygon) || polygon.length < 3) return false;
+        let inside = false;
+        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+            const xi = Number(polygon[i]?.x);
+            const zi = Number(polygon[i]?.z);
+            const xj = Number(polygon[j]?.x);
+            const zj = Number(polygon[j]?.z);
+            if (!Number.isFinite(xi) || !Number.isFinite(zi) || !Number.isFinite(xj) || !Number.isFinite(zj)) continue;
+            const intersect = ((zi > z) !== (zj > z)) && (x < ((xj - xi) * (z - zi)) / ((zj - zi) || 1e-9) + xi);
+            if (intersect) inside = !inside;
+        }
+        return inside;
+    }
+
+    function findTerritoryAtPosition(position) {
+        if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return null;
+        const territorySet = findMarkerSet(bluemapApp?.mapViewer?.markers, TERRITORY_LAYER_ID);
+        if (!territorySet || !territorySet.visible || !territorySet.markers) return null;
+
+        for (const [markerId, shapeMarker] of territorySet.markers.entries()) {
+            if (!shapeMarker?.visible) continue;
+            const shape = shapeMarker._markerData?.shape;
+            if (!Array.isArray(shape) || shape.length < 3) continue;
+            if (!pointInPolygon(position.x, position.z, shape)) continue;
+            const holes = shapeMarker._markerData?.holes;
+            if (Array.isArray(holes) && holes.some(hole => pointInPolygon(position.x, position.z, hole))) {
+                continue;
+            }
+            return {
+                markerId,
+                markerLabel: shapeMarker.data?.label || null,
+            };
+        }
+        return null;
+    }
+
     function onMapInteraction(event) {
         const marker = markerFromInteraction(event.detail);
         const position = mapPosition(event.detail);
-        const normalizedId = normalizeTerritoryMarkerId(marker.markerId);
+        let normalizedId = normalizeTerritoryMarkerId(marker.markerId);
+        let markerLabel = marker.markerLabel;
         const property = marker.markerId ? getPropertyForMarker(marker.markerId) : null;
+
+        if (!normalizedId && !property && position) {
+            const surfaceHit = findTerritoryAtPosition(position);
+            if (surfaceHit) {
+                normalizedId = normalizeTerritoryMarkerId(surfaceHit.markerId);
+                markerLabel = surfaceHit.markerLabel;
+            }
+        }
+
         const euraGangsTerritory = normalizedId?.toLowerCase().startsWith("euragangs-zone:");
 
         if (euraGangsTerritory) {
@@ -705,7 +766,7 @@
             ) {
                 return;
             }
-            emitTerritorySelection(normalizedId, position, marker.markerLabel);
+            emitTerritorySelection(normalizedId, position, markerLabel);
             return;
         }
 
