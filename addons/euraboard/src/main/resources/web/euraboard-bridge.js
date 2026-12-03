@@ -31,6 +31,9 @@
     let visibleTerritoryMarkerIds = null;
     let territoryBeaconsDesiredVisible = null;
     let lastBeaconClick = { markerId: null, at: 0 };
+    let currentZoomTier = "medium";
+    let collisionTimer = null;
+    let collisionRaf = null;
 
     try {
         expectedParentOrigin = document.referrer ? new URL(document.referrer).origin : null;
@@ -269,8 +272,107 @@
             displayName: meta?.displayName || formatFallbackTerritoryName(normalized, fallbackLabel),
             gangName: meta?.gangName || null,
             gangColor: meta?.gangColor || null,
-            status: meta?.status || "neutral",
+            status: meta?.status || "unknown",
+            hasMetadata: Boolean(meta),
         };
+    }
+
+    function computeZoomTier() {
+        const dist = bluemapApp?.mapViewer?.controlsManager?.distance;
+        if (typeof dist !== "number" || !Number.isFinite(dist)) return currentZoomTier;
+        // Hysteresis (+/- 22) prevents rapid flickering when hovering near tier boundaries
+        if (currentZoomTier === "global") {
+            if (dist < 758) currentZoomTier = dist <= 280 ? "close" : "medium";
+        } else if (currentZoomTier === "close") {
+            if (dist > 302) currentZoomTier = dist >= 780 ? "global" : "medium";
+        } else {
+            if (dist >= 802) currentZoomTier = "global";
+            else if (dist <= 258) currentZoomTier = "close";
+        }
+        return currentZoomTier;
+    }
+
+    function applyZoomTierAttribute() {
+        const tier = computeZoomTier();
+        if (document.documentElement.dataset.ebZoomTier !== tier) {
+            document.documentElement.dataset.ebZoomTier = tier;
+        }
+        return tier;
+    }
+
+    function beaconPriority(markerId) {
+        if (isMarkerSelected(markerId)) return 1000;
+        if (isMarkerHovered(markerId)) return 900;
+        const meta = resolveTerritoryMetadata(markerId, null);
+        if (meta.status === "contested") return 800;
+        if (Array.isArray(visibleTerritoryMarkerIds)) return 700;
+        if (meta.status === "controlled" && meta.gangName) return 400;
+        if (meta.status === "neutral") return 250;
+        return 150;
+    }
+
+    function runBeaconCollisionPass() {
+        applyZoomTierAttribute();
+        const nodes = Array.from(document.querySelectorAll(".euraboard-territory-beacon"));
+        if (!nodes.length) return;
+
+        // First clear collided class so measurements reflect true natural pill dimensions
+        for (const el of nodes) {
+            el.classList.remove("is-collided");
+        }
+
+        const items = nodes
+            .map((el) => {
+                const markerId = el.getAttribute("data-territory-marker-id") || "";
+                const rect = el.getBoundingClientRect();
+                return {
+                    el,
+                    markerId,
+                    priority: beaconPriority(markerId),
+                    rect,
+                };
+            })
+            .filter((item) => item.rect.width > 0 && item.rect.height > 0)
+            .sort((a, b) => b.priority - a.priority || a.markerId.localeCompare(b.markerId));
+
+        const pad = currentZoomTier === "global" ? 4 : 6;
+        const placed = [];
+
+        for (const item of items) {
+            const { rect } = item;
+            const isPinned = item.priority >= 800; // Selected, hovered, or active war ALWAYS visible
+            let overlaps = false;
+            if (!isPinned) {
+                for (const p of placed) {
+                    if (
+                        rect.left - pad < p.right + pad &&
+                        rect.right + pad > p.left - pad &&
+                        rect.top - pad < p.bottom + pad &&
+                        rect.bottom + pad > p.top - pad
+                    ) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+            }
+            if (overlaps) {
+                item.el.classList.add("is-collided");
+            } else {
+                placed.push(rect);
+            }
+        }
+    }
+
+    function scheduleCollisionPass(delayMs = 110) {
+        if (collisionTimer) return;
+        collisionTimer = window.setTimeout(() => {
+            collisionTimer = null;
+            if (collisionRaf) window.cancelAnimationFrame(collisionRaf);
+            collisionRaf = window.requestAnimationFrame(() => {
+                collisionRaf = null;
+                runBeaconCollisionPass();
+            });
+        }, delayMs);
     }
 
     function isMarkerSelected(markerId) {
@@ -301,12 +403,18 @@
             fillAlpha = selected ? 0.44 : hovered ? 0.36 : 0.28;
             borderAlpha = 1.0;
             lineWidth = selected ? 5.5 : hovered ? 4.5 : 3.2;
-        } else if (meta.gangColor) {
+        } else if (meta.status === "controlled" && meta.gangColor) {
             fillHex = meta.gangColor;
             borderHex = selected ? "#ffffff" : meta.gangColor;
             fillAlpha = selected ? 0.42 : hovered ? 0.34 : 0.24;
             borderAlpha = selected ? 1.0 : hovered ? 0.96 : 0.9;
             lineWidth = selected ? 5 : hovered ? 4 : 2.8;
+        } else if (meta.status === "unknown") {
+            fillHex = "#64748b";
+            borderHex = selected ? "#38bdf8" : "#94a3b8";
+            fillAlpha = selected ? 0.30 : hovered ? 0.22 : 0.12;
+            borderAlpha = selected ? 0.95 : hovered ? 0.78 : 0.55;
+            lineWidth = selected ? 4.5 : hovered ? 3.5 : 2.0;
         }
 
         const fillRgba = parseHexColor(fillHex, fillAlpha);
@@ -327,31 +435,50 @@
     }
 
     function createTerritoryBeaconHtml(markerId, meta, selected) {
+        const isFilterMatch = Array.isArray(visibleTerritoryMarkerIds);
         const statusClass =
             meta.status === "contested"
                 ? "is-contested"
-                : meta.gangName
+                : meta.status === "controlled" && meta.gangName
                     ? "is-controlled"
-                    : "is-neutral";
+                    : meta.status === "neutral"
+                        ? "is-neutral"
+                        : "is-unknown";
         const selectedClass = selected ? " is-selected" : "";
+        const priorityClass =
+            selected || meta.status === "contested" || isFilterMatch ? " is-priority" : "";
         const dotColor =
             meta.status === "contested"
                 ? "#f43f5e"
-                : meta.gangColor || "#94a3b8";
+                : meta.status === "controlled" && meta.gangColor
+                    ? meta.gangColor
+                    : meta.status === "neutral"
+                        ? "#94a3b8"
+                        : "#64748b";
         const warTag = meta.status === "contested"
             ? `<span class="euraboard-territory-war" aria-label="En guerre">⚔</span>`
             : "";
         const ownerSub = meta.gangName
             ? `<span class="euraboard-territory-gang">${escapeHtml(meta.gangName)}</span>`
-            : "";
+            : meta.status === "unknown"
+                ? `<span class="euraboard-territory-gang">Statut indisponible</span>`
+                : "";
+        const titleSuffix = meta.gangName
+            ? " · " + meta.gangName
+            : meta.status === "neutral"
+                ? " · Neutre"
+                : meta.status === "unknown"
+                    ? " · Statut indisponible"
+                    : "";
 
         return `
             <button
                 type="button"
-                class="euraboard-territory-beacon ${statusClass}${selectedClass}"
+                class="euraboard-territory-beacon ${statusClass}${selectedClass}${priorityClass}"
                 data-territory-marker-id="${escapeHtml(markerId)}"
+                data-territory-status="${escapeHtml(meta.status)}"
                 style="--territory-accent:${escapeHtml(dotColor)};"
-                title="${escapeHtml(meta.displayName)}${meta.gangName ? " · " + escapeHtml(meta.gangName) : ""}"
+                title="${escapeHtml(meta.displayName + titleSuffix)}"
             >
                 <span class="euraboard-territory-dot" style="background:${escapeHtml(dotColor)};"></span>
                 <span class="euraboard-territory-text">
@@ -474,6 +601,7 @@
         }
 
         bluemapApp?.mapViewer?.updateFrame?.();
+        scheduleCollisionPass(60);
         return true;
     }
 
@@ -492,6 +620,7 @@
         if (!markerSet) return false;
         markerSet.visible = Boolean(visible);
         bluemapApp?.mapViewer?.updateFrame?.();
+        scheduleCollisionPass(60);
         return true;
     }
 
@@ -507,6 +636,7 @@
             marker.visible = allowed.has(markerId);
         });
         bluemapApp?.mapViewer?.updateFrame?.();
+        scheduleCollisionPass(60);
         return true;
     }
 
@@ -665,7 +795,9 @@
         if (bluemapApp?.events && !bluemapApp.events.__ebInteractionBound) {
             bluemapApp.events.__ebInteractionBound = true;
             bluemapApp.events.addEventListener("bluemapMapInteraction", onMapInteraction);
+            bluemapApp.events.addEventListener("bluemapCameraMoved", () => scheduleCollisionPass(110));
         }
+        applyZoomTierAttribute();
         ensureConfig()
             .then(() => {
                 renderPropertiesForCurrentMap();
@@ -673,7 +805,7 @@
                 window.setTimeout(syncTerritoryOverlay, 1200);
                 emit(READY_EVENT, {
                     source: "bluemap",
-                    bridgeVersion: 6,
+                    bridgeVersion: 7,
                     mapId: event.detail.map?.id || null,
                     apiVersion: event.detail.api?.version || null,
                 });
@@ -697,6 +829,7 @@
         // La vue change de caméra mais pas de carte : conserver les MarkerSet
         // évite de recréer des centaines de marqueurs pendant l'animation 2D.
         ensureLayers();
+        scheduleCollisionPass(140);
         emit(VIEW_EVENT, {
             source: "bluemap",
             mapId: event.detail.map?.id || null,
@@ -804,6 +937,7 @@
         const maxDistance = 4000;
         controls.distance = Math.max(minDistance, Math.min(maxDistance, controls.distance * factor));
         bluemapApp?.mapViewer?.updateFrame?.();
+        scheduleCollisionPass(60);
         return true;
     }
 
@@ -857,8 +991,8 @@
                 }
                 emit(PONG_EVENT, {
                     source: "bluemap",
-                    bridgeVersion: 6,
-                    capabilities: ["regions", "beacons", "metadata", "selection", "theme", "zoom"],
+                    bridgeVersion: 7,
+                    capabilities: ["regions", "beacons", "adaptive-zoom", "collision", "unknown-status", "metadata", "selection", "theme", "zoom"],
                     mapId: window.BlueMapEmbed?.getState?.().mapId || bluemapApp?.mapViewer?.map?.data?.id || null,
                 });
                 break;
@@ -911,10 +1045,17 @@
     window.addEventListener("bluemapMapInteraction", onMapInteraction);
     window.addEventListener("message", onHostCommand);
     window.addEventListener(HOST_COMMAND_EVENT, onHostCommand);
+    window.addEventListener("resize", () => scheduleCollisionPass(150));
 
     window.EuraBoardBlueMapBridge = {
-        version: 6,
+        version: 7,
         parentOrigin: expectedParentOrigin,
+        getZoomTier() {
+            return applyZoomTierAttribute();
+        },
+        runCollisionPass() {
+            runBeaconCollisionPass();
+        },
         setEntityResolver(resolver) {
             entityResolver = resolver;
         },
